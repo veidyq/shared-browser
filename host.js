@@ -28,6 +28,7 @@ const settingsBtn = $('settings-btn');
 const settingsModal = $('settings-modal');
 const settingsClose = $('settings-close');
 const setCodec = $('set-codec');
+const setFps = $('set-fps');
 const setOverlay = $('set-overlay');
 const setBitrate = $('set-bitrate');
 const setWarn = $('set-warn');
@@ -106,7 +107,7 @@ let blocked = false;
 let viewReady = false;
 let msgSeq = 0;
 const seenIds = new Set();
-let settings = { overlay: true, codec: 'auto', maxBitrate: 0, warnChannel: true };
+let settings = { overlay: true, codec: 'auto', maxBitrate: 0, warnChannel: true, fpsLimit: 0 };
 let appVersion = '1.0.0';
 let vpnSuspected = false;
 let audioTapCtx = null;
@@ -450,6 +451,12 @@ function effectiveCap(g) {
   return cap;
 }
 
+function captureFps() {
+  const limit = Number(settings.fpsLimit) || 0;
+  const base = hostHz > 0 ? hostHz : 60;
+  return Math.max(24, limit > 0 ? Math.min(base, limit) : base);
+}
+
 function applySenderParams(g) {
   if (!g || !g.pc) return;
   const sender = g.pc.getSenders().find(s => s.track && s.track.kind === 'video');
@@ -457,7 +464,7 @@ function applySenderParams(g) {
   try {
     const params = sender.getParameters();
     if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-    params.encodings[0].maxFramerate = Math.max(24, hostHz);
+    params.encodings[0].maxFramerate = captureFps();
     params.encodings[0].maxBitrate = effectiveCap(g);
     params.degradationPreference = 'maintain-resolution';
     sender.setParameters(params).catch(() => {});
@@ -545,6 +552,14 @@ async function negotiate(g) {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'avping') {
+      try {
+        if (g.dc && g.dc.readyState === 'open') {
+          g.dc.send(JSON.stringify({ t: 'avpong', id: msg.id, t0: msg.t0, t1: Date.now() }));
+        }
+      } catch {}
+      return;
+    }
     if (msg.t === 'a') {
       if (g.allowControl && captureKind === 'webview' && !blocked) handleInk(msg, g);
       return;
@@ -619,7 +634,7 @@ function normalizeUrl(raw) {
     return u;
   }
   if (!/\s/.test(u) && /\./.test(u) && !u.startsWith('.')) return 'https://' + u;
-  return 'https://yandex.ru/search/?text=' + encodeURIComponent(u);
+  return 'https://ya.ru/search/?text=' + encodeURIComponent(u);
 }
 
 let tabs = [];
@@ -724,7 +739,7 @@ function createTab(url, existingView) {
     id: 'tab-' + (++tabSeq),
     view,
     title: '',
-    url: url || 'https://yandex.ru',
+    url: url || 'https://ya.ru',
     ready: Boolean(existingView),
   };
   if (!existingView) {
@@ -763,7 +778,7 @@ async function closeTab(id) {
   if (idx < 0) return;
   const tab = tabs[idx];
   if (tabs.length === 1) {
-    tab.url = 'https://yandex.ru';
+    tab.url = 'https://ya.ru';
     tab.title = '';
     tab.view.src = tab.url;
     return;
@@ -862,10 +877,10 @@ async function doRefreshCapture(reason) {
 }
 
 function setupTabs() {
-  activeTab = createTab('https://yandex.ru', webview);
+  activeTab = createTab('https://ya.ru', webview);
   activeTab.title = 'Яндекс';
   renderTabs();
-  tabAddBtn.addEventListener('click', () => addTab('https://yandex.ru'));
+  tabAddBtn.addEventListener('click', () => addTab('https://ya.ru'));
   ipcRenderer.on('open-url-in-tab', (e, url) => {
     if (url) addTab(url);
   });
@@ -879,7 +894,7 @@ async function acquireStream(retries) {
     video: {
       width: { ideal: stageW },
       height: { ideal: stageH },
-      frameRate: { ideal: hostHz },
+      frameRate: { ideal: captureFps(), max: captureFps() },
     },
     audio: {
       echoCancellation: false,
@@ -911,7 +926,8 @@ class PcmTap extends AudioWorkletProcessor {
     const o = (options && options.processorOptions) || {};
     this.rate = o.rate || sampleRate;
     this.ch = Math.max(1, Math.min(8, o.channels || 2));
-    this.frames = Math.max(128, Math.round(this.rate / 100));
+    // Чанки по 5 мс: меньше задержка звука и ровнее планировщик у гостя.
+    this.frames = Math.max(128, Math.round(this.rate / 200));
     this.acc = [];
     for (let c = 0; c < this.ch; c++) this.acc.push(new Int16Array(this.frames));
     this.n = 0;
@@ -945,10 +961,108 @@ class PcmTap extends AudioWorkletProcessor {
 registerProcessor('pcm-tap', PcmTap);
 `;
 
+// Отправка одного PCM-чанка всем гостям. int16 — interleaved Int16Array.
+function emitPcm(int16, rate, channels, frames) {
+  const targets = [];
+  for (const g of guests.values()) {
+    if (g.audioDc && g.audioDc.readyState === 'open') targets.push(g.audioDc);
+  }
+  // sentAt — момент начала чанка на хосте: так метка совпадает с видео-кадром,
+  // из которого этот звук был захвачен (чанк копится ~5 мс).
+  const sentAt = Date.now() - (frames / rate) * 1000;
+  if (!targets.length) return;
+  const payload = new Uint8Array(int16.buffer, int16.byteOffset, int16.byteLength);
+  const out = new ArrayBuffer(16 + payload.byteLength);
+  const dv = new DataView(out);
+  dv.setFloat64(0, sentAt, true);
+  dv.setUint16(8, rate, true);
+  dv.setUint8(10, channels);
+  dv.setUint8(11, 2);
+  dv.setUint32(12, frames, true);
+  new Uint8Array(out, 16).set(payload);
+  for (const ch of targets) {
+    // Не копим очередь звука при просадке канала: лучше пропустить чанк,
+    // чем получить задержку в секунды.
+    if (ch.bufferedAmount > 32768) continue;
+    try { ch.send(out); } catch {}
+  }
+}
+
+let audioTapActive = false;
+let audioTapReader = null;
+
+// Быстрый путь без AudioContext: читаем AudioData прямо из аудиотрека
+// (WebCodecs MediaStreamTrackProcessor). Выходной буфер AudioContext добавлял
+// бы к захвату десятки миллисекунд.
+async function pumpAudioMstp(reader) {
+  let rate = 0, ch = 0, framesPerChunk = 0, acc = null, n = 0, planes = null;
+  while (audioTapActive) {
+    let r;
+    try { r = await reader.read(); } catch { break; }
+    if (!r || r.done || !r.value) break;
+    const ad = r.value;
+    try {
+      const nf = ad.numberOfFrames || 0;
+      const srcCh = ad.numberOfChannels || 1;
+      if (!rate) {
+        rate = ad.sampleRate || 48000;
+        ch = Math.max(1, Math.min(8, srcCh));
+        framesPerChunk = Math.max(128, Math.round(rate / 100));
+        acc = [];
+        planes = [];
+        for (let c = 0; c < ch; c++) { acc.push(new Int16Array(framesPerChunk)); planes.push(new Float32Array(2048)); }
+      }
+      if (nf > 0) {
+        for (let c = 0; c < ch; c++) {
+          if (planes[c].length < nf) planes[c] = new Float32Array(nf);
+          try { ad.copyTo(planes[c], { planeIndex: Math.min(c, srcCh - 1), frameCount: nf, format: 'f32-planar' }); }
+          catch { planes[c].fill(0, 0, nf); }
+        }
+        let off = 0;
+        while (off < nf) {
+          const take = Math.min(nf - off, framesPerChunk - n);
+          for (let c = 0; c < ch; c++) {
+            const a = acc[c], f = planes[c];
+            for (let i = 0; i < take; i++) {
+              let v = f[off + i];
+              if (!(v >= -1)) v = v < -1 ? -1 : 0; else if (v > 1) v = 1;
+              a[n + i] = v < 0 ? v * 32768 : v * 32767;
+            }
+          }
+          n += take;
+          off += take;
+          if (n === framesPerChunk) {
+            const out = new Int16Array(framesPerChunk * ch);
+            for (let k = 0; k < framesPerChunk; k++) {
+              for (let c = 0; c < ch; c++) out[k * ch + c] = acc[c][k];
+            }
+            emitPcm(out, rate, ch, framesPerChunk);
+            n = 0;
+          }
+        }
+      }
+    } catch {} finally { try { ad.close(); } catch {} }
+  }
+}
+
 async function startAudioTap(s) {
   stopAudioTap();
   const at = s && s.getAudioTracks ? s.getAudioTracks()[0] : null;
   if (!at) return;
+  if (typeof MediaStreamTrackProcessor === 'function' && typeof AudioData === 'function') {
+    try {
+      const proc = new MediaStreamTrackProcessor({ track: at });
+      const reader = proc.readable.getReader();
+      audioTapReader = reader;
+      audioTapActive = true;
+      pumpAudioMstp(reader).catch(err => console.warn('audio mstp:', err));
+      return;
+    } catch (err) {
+      console.warn('audio mstp:', err);
+      audioTapReader = null;
+      audioTapActive = false;
+    }
+  }
   try {
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     audioTapCtx = ctx;
@@ -970,26 +1084,7 @@ async function startAudioTap(s) {
     node.port.onmessage = ev => {
       const m = ev.data;
       if (!m || !m.buf) return;
-      const targets = [];
-      for (const g of guests.values()) {
-        if (g.audioDc && g.audioDc.readyState === 'open') targets.push(g.audioDc);
-      }
-      if (!targets.length) return;
-      const payload = new Uint8Array(m.buf);
-      const out = new ArrayBuffer(16 + payload.byteLength);
-      const dv = new DataView(out);
-      dv.setFloat64(0, Date.now(), true);
-      dv.setUint16(8, m.rate, true);
-      dv.setUint8(10, m.channels);
-      dv.setUint8(11, 2);
-      dv.setUint32(12, m.frames, true);
-      new Uint8Array(out, 16).set(payload);
-      for (const ch of targets) {
-        // Не копим очередь звука при просадке канала: лучше пропустить чанк,
-        // чем получить задержку в секунды.
-        if (ch.bufferedAmount > 32768) continue;
-        try { ch.send(out); } catch {}
-      }
+      emitPcm(new Int16Array(m.buf), m.rate, m.channels, m.frames);
     };
     src.connect(node);
     node.connect(mute);
@@ -1006,6 +1101,9 @@ async function startAudioTap(s) {
 }
 
 function stopAudioTap() {
+  audioTapActive = false;
+  try { if (audioTapReader) audioTapReader.cancel().catch(() => {}); } catch {}
+  audioTapReader = null;
   try { if (audioTapNode) audioTapNode.port.onmessage = null; } catch {}
   try { if (audioTapSrc) audioTapSrc.disconnect(); } catch {}
   try { if (audioTapNode) audioTapNode.disconnect(); } catch {}
@@ -1411,6 +1509,7 @@ async function refreshExtList() {
 
 function fillSettingsUi() {
   setCodec.value = settings.codec || 'auto';
+  if (setFps) setFps.value = String(settings.fpsLimit || 0);
   setBitrate.value = String(settings.maxBitrate || 0);
   setWarn.checked = settings.warnChannel !== false;
   setOverlay.checked = settings.overlay !== false;
@@ -1424,6 +1523,12 @@ async function applyHostSettings(patch) {
   try { settings = await ipcRenderer.invoke('settings-save', settings); } catch {}
   fillSettingsUi();
   for (const g of guests.values()) applySenderParams(g);
+  if (patch && patch.fpsLimit !== undefined && stream) {
+    const vt = stream.getVideoTracks()[0];
+    if (vt) {
+      try { vt.applyConstraints({ frameRate: { ideal: captureFps(), max: captureFps() } }).catch(() => {}); } catch {}
+    }
+  }
   if (patch && patch.codec && patch.codec !== prevCodec) {
     for (const g of guests.values()) {
       closePeer(g);
@@ -1508,6 +1613,23 @@ async function installUpdate() {
 updateCheckBtn.addEventListener('click', () => checkUpdates(false));
 updateInstallBtn.addEventListener('click', installUpdate);
 
+ipcRenderer.on('auto-update', (e, info) => {
+  if (!info) return;
+  const ver = info.version || '';
+  if (info.stage === 'found') {
+    if (updateStatus) updateStatus.textContent = 'Найдено обновление ' + ver + ', скачиваю…';
+    showToast('Найдено обновление ' + ver + ', скачиваю…', 5000);
+  } else if (info.stage === 'ready') {
+    if (updateStatus) updateStatus.textContent = sharing
+      ? 'Обновление ' + ver + ' скачано, установится после показа'
+      : 'Обновление ' + ver + ' готово';
+    showToast(sharing ? 'Обновление ' + ver + ' установится после показа' : 'Обновление ' + ver + ' готово', 5000);
+  } else if (info.stage === 'installing') {
+    if (updateStatus) updateStatus.textContent = 'Устанавливаю обновление ' + ver + '…';
+    showToast('Устанавливаю обновление ' + ver + '…', 6000);
+  }
+});
+
 async function openSettings() {
   showUi(false);
   fillSettingsUi();
@@ -1524,6 +1646,7 @@ settingsBtn.addEventListener('click', openSettings);
 settingsClose.addEventListener('click', closeSettings);
 settingsModal.addEventListener('click', e => { if (e.target === settingsModal) closeSettings(); });
 setCodec.addEventListener('change', () => applyHostSettings({ codec: setCodec.value }));
+setFps.addEventListener('change', () => applyHostSettings({ fpsLimit: Number(setFps.value) || 0 }));
 setBitrate.addEventListener('change', () => applyHostSettings({ maxBitrate: Number(setBitrate.value) || 0 }));
 setWarn.addEventListener('change', () => applyHostSettings({ warnChannel: setWarn.checked }));
 setOverlay.addEventListener('change', () => applyHostSettings({ overlay: setOverlay.checked }));

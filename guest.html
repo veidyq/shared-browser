@@ -351,53 +351,149 @@
   var audioCtx = null;
   var audioGain = null;
   var audioNextTime = 0;
-  var audioLead = 0.012;
-  var AUDIO_LEAD_MIN = 0.012;
-  var AUDIO_LEAD_MAX = 0.035;
-  var AUDIO_LEAD_EXTRA = 0.008;
-  var audioStats = { packets: 0, underruns: 0, dropped: 0, streak: 0, lastArrivalMs: 0, latencyMs: 0, latencyAvgMs: 0, outLatencyMs: 0, latencySum: 0, lastRms: 0, leadMs: 0, audioLeadMs: 12 };
-  var disconnectTimer = null;
+  var audioLead = 0.014;
+  var AUDIO_LEAD_MIN = 0.014;
+  var AUDIO_LEAD_MAX = 0.034;
+  var AUDIO_LEAD_EXTRA = 0.006;
+
+  // -------------------------------------------------------------------------
+  // Синхронизация звука и видео. Звук идёт сырым PCM через DataChannel и
+  // захватывается из системного loopback хоста, поэтому приходит к гостю
+  // позже видео. Гость измеряет задержку видео (captureTime ->
+  // expectedDisplayTime по rVFC) и задержку звука (playAt - sentAt), затем
+  // подбирает jitterBufferTarget видео так, чтобы кадр и звук соответствовали
+  // одному и тому же моменту на хосте.
+  var SYNC_AUDIO_CAPTURE_MS = 64; // выход страницы хоста + системный loopback до AudioData минус декодирование/показ видео
+  var avSync = { running: false, samplesVideo: [], samplesAudio: [], jitterTarget: 40, lastChangeAt: 0, videoDelay: 0, audioDelay: 0, leadExtra: 0, lastLeadAt: 0, diff: 0 };
+  var videoReceiver = null;
+  var clockOffset = 0;      // часы хоста - часы гостя (мс)
+  var clockOffsetRtt = 1e9;
+  var avPingSeq = 0;
+
+  function avMedian(arr) {
+    if (!arr || !arr.length) return NaN;
+    var b = arr.slice().sort(function (x, y) { return x - y; });
+    return b[Math.floor(b.length / 2)];
+  }
+  function resetAvSync() {
+    avSync.running = false;
+    avSync.samplesVideo = [];
+    avSync.samplesAudio = [];
+    avSync.jitterTarget = 40;
+    avSync.lastChangeAt = 0;
+    avSync.videoDelay = 0;
+    avSync.audioDelay = 0;
+    avSync.leadExtra = 0;
+    avSync.lastLeadAt = 0;
+    avSync.diff = 0;
+    videoReceiver = null;
+  }
+  function startVideoSync() {
+    if (!video || avSync.running) return;
+    avSync.running = true;
+    var cb = function (now, m) {
+      if (!avSync.running) return;
+      try {
+        if (m && m.expectedDisplayTime != null && m.captureTime != null) {
+          var d = m.expectedDisplayTime - m.captureTime;
+          if (d > 0 && d < 1500) {
+            avSync.samplesVideo.push(d);
+            if (avSync.samplesVideo.length > 40) avSync.samplesVideo.shift();
+          }
+        }
+      } catch (e) {}
+      if (avSync.running && video) {
+        try { video.requestVideoFrameCallback(cb); } catch (e) {}
+      }
+    };
+    try { video.requestVideoFrameCallback(cb); } catch (e) {}
+  }
+  function attachVideoReceiver(receiver) {
+    resetAvSync();
+    videoReceiver = receiver;
+    try { if (receiver) { receiver.jitterBufferTarget = 40; if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0.04; } } catch (e) {}
+    startVideoSync();
+  }
+  function sendAvPing() {
+    if (!dc || dc.readyState !== 'open') return;
+    avPingSeq++;
+    try { dc.send(JSON.stringify({ t: 'avping', id: avPingSeq, t0: Date.now() })); } catch (e) {}
+  }
+  function handleAvPong(msg) {
+    var t2 = Date.now();
+    var rtt = t2 - msg.t0;
+    if (rtt < 0 || rtt > 2000) return;
+    if (rtt < clockOffsetRtt) {
+      clockOffsetRtt = rtt;
+      clockOffset = msg.t1 - (msg.t0 + t2) / 2;
+    }
+  }
+  function onAudioScheduled(sentAt, playAtLocal) {
+    var pre = playAtLocal - (sentAt + clockOffset);
+    if (pre > 0 && pre < 2000) {
+      avSync.samplesAudio.push(pre);
+      if (avSync.samplesAudio.length > 60) avSync.samplesAudio.shift();
+    }
+  }
+  function avSyncTick() {
+    if (!connected || !videoReceiver) return;
+    var pre = avMedian(avSync.samplesAudio);
+    var vd = avMedian(avSync.samplesVideo);
+    if (!isFinite(pre)) return;
+    var now = Date.now();
+    // Желаемая задержка видео от захвата = задержка звука от захвата.
+    // Задержка звука = playAt - sentAt + время, которое звук проходит от
+    // страницы хоста до аудиоданных (выход устройства + loopback).
+    var target = Math.max(40, Math.min(800, Math.round(pre + SYNC_AUDIO_CAPTURE_MS)));
+    avSync.videoDelay = isFinite(vd) ? Math.round(vd) : 0;
+    avSync.audioDelay = target;
+    // Меняем буфер редко и крупно: каждое изменение перестраивает jitter-буфер.
+    var cur = avSync.jitterTarget || 40;
+    if (now - avSync.lastChangeAt >= 4000 && Math.abs(target - cur) >= 28) {
+      try {
+        videoReceiver.jitterBufferTarget = target;
+        avSync.jitterTarget = target;
+        avSync.lastChangeAt = now;
+      } catch (e) {}
+      return;
+    }
+    // Jitter-буфер видео не всегда держит заданную цель, поэтому остаточную
+    // разницу добираем расписанием звука: видео от захвата до показа идёт
+    // vd + ~7 мс, звук — SYNC_AUDIO_CAPTURE_MS + pre.
+    if (isFinite(vd) && connected) {
+      var videoFromEvent = vd + 7;
+      var audioFromEvent = SYNC_AUDIO_CAPTURE_MS + pre;
+      var diff = videoFromEvent - audioFromEvent;
+      avSync.diff = Math.round(diff);
+      if (now - (avSync.lastLeadAt || 0) >= 1200 && Math.abs(diff) >= 10) {
+        var step = Math.max(-0.010, Math.min(0.010, diff / 1000));
+        audioNextTime += step;
+        avSync.leadExtra = +(((avSync.leadExtra || 0) + step) * 1000).toFixed(1);
+        avSync.lastLeadAt = now;
+      }
+    }
+  }
+    // Состояние сессии и связи
+  var sessionId = Math.random().toString(36).slice(2, 10);
+  var msgSeq = 0;
+  var seenIds = new Set();
   var dc = null;
   var remoteSet = false;
   var pendingIce = [];
-  var connected = false;
-  var hostBlocked = false; // хозяин кикнул — ждём invite, старые offer игнорируем
-  var controlAllowed = true;
-  var pointerDown = false;
-  var lastMove = 0;
-  var lastCursorSent = 0;
-  var msgSeq = 0;
-  var seenIds = new Set();
-  var sessionId = Math.random().toString(16).slice(2, 10);
-  var reconnectTimer = 0;
-
-  // Аннотации: рисунок, метка «покажи сюда» и текст
-  var penColor = '#ffd23f';
-  var penWidth = 0.006;
-  var textSize = 0.034;
-  var PING_MS = 1600;
-  var STROKE_MS = 5000;
-  var STROKE_FADE_MS = 700;
-  var TEXT_MS = 8000;
-  var TEXT_FADE_MS = 700;
-  var mode = 'control'; // 'control' | 'draw' | 'ping' | 'text'
-  var inkStrokes = [];
-  var inkPings = [];
-  var inkTexts = [];
-  var inkDrawing = null;
-  var inkTimer = null;
-  var inkRaf = 0;
-  var inkIdSeq = 0;
   var pendingTextPos = null;
-  var remoteCursors = {};
-  var cursorRaf = 0;
+  var presentedFrames = 0;
+  var connected = false;
+  var controlAllowed = false;
+  var hostBlocked = false;
+  var disconnectTimer = null;
+  var reconnectTimer = 0;
+  var lastVideoStat = null;
+  var prevStats = null;
+  var lossStreak = 0;
+  var warnCooldownUntil = 0;
   var statsOverlay = true;
   var statsBusy = false;
-  var warnCooldownUntil = 0;
-  var lossStreak = 0;
-  var presentedFrames = 0;
-  var prevStats = null;
-  var lastVideoStat = { fps: 0, pres: 0, mbps: 0, jb: 0, loss: 0, codec: '' };
+  var audioStats = { packets: 0, underruns: 0, dropped: 0, streak: 0, lastArrivalMs: 0, latencyMs: 0, latencyAvgMs: 0, outLatencyMs: 0, latencySum: 0, lastRms: 0, leadMs: 0, audioLeadMs: 12, channels: 0, sampleRate: 0 };
 
   function setStatus(text, kind) {
     statusEl.textContent = text;
@@ -487,6 +583,9 @@
     pointerDown = false;
     prevStats = null;
     lossStreak = 0;
+    resetAvSync();
+    clockOffset = 0;
+    clockOffsetRtt = 1e9;
     closeTextEntry();
     try { video.srcObject = null; } catch (e) {}
     try { audio.srcObject = null; } catch (e) {}
@@ -637,8 +736,8 @@
     pcCreatedAt = Date.now();
 
     localPc.ontrack = function (ev) {
-      try { if (ev.receiver) ev.receiver.jitterBufferTarget = 40; } catch (e) {}
-      try { if (ev.receiver) ev.receiver.playoutDelayHint = 0.04; } catch (e) {}
+      if (ev.track && ev.track.kind === 'video') attachVideoReceiver(ev.receiver);
+      else { try { if (ev.receiver) ev.receiver.jitterBufferTarget = 40; } catch (e) {} }
       var st = ev.streams && ev.streams[0];
       if (st) {
         video.srcObject = st;
@@ -657,6 +756,9 @@
         hideOverlay();
         updateAnnotTools();
         setTimeout(reportDisplayHz, 300);
+        clockOffsetRtt = 1e9;
+        setTimeout(sendAvPing, 40);
+        setTimeout(sendAvPing, 400);
       };
       dc.onclose = function () {
         if (dc !== ch) return;
@@ -667,6 +769,7 @@
         var msg;
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
         if (!msg || typeof msg !== 'object') return;
+        if (msg.t === 'avpong') { handleAvPong(msg); return; }
         if (msg.type === 'control') {
           controlAllowed = Boolean(msg.allowed);
           if (!controlAllowed) {
@@ -814,7 +917,7 @@
       if (audioStats.packets > 0) {
         // Буфер опустел из-за сетевого джиттера — чуть увеличиваем запас, чтобы не щёлкало.
         if (audioLead < AUDIO_LEAD_MAX) {
-          audioLead = Math.min(AUDIO_LEAD_MAX, audioLead + 0.010);
+          audioLead = Math.min(AUDIO_LEAD_MAX, audioLead + 0.006);
           audioStats.audioLeadMs = +(audioLead * 1000).toFixed(1);
         }
         audioStats.underruns++;
@@ -845,9 +948,18 @@
     audioStats.leadMs = +((startAt - now) * 1000).toFixed(1);
     audioStats.lastArrivalMs = +(Date.now() - sentAt).toFixed(1);
     audioStats.latencyMs = +((Date.now() - sentAt) + Math.max(0, startAt - now) * 1000 + outLat * 1000).toFixed(1);
+    audioStats.lastSched = { sentAt: sentAt, startAt: startAt, dur: frames / rate, wall: Date.now(), ctxNow: now, outLatMs: +(outLat * 1000).toFixed(1) };
+    var loudNow = audioStats.lastRms > 500;
+    if (loudNow && !audioStats.wasLoud) {
+      audioStats.onsets = audioStats.onsets || [];
+      audioStats.onsets.push({ sentAt: sentAt, playAt: +(Date.now() + (startAt - now) * 1000 + outLat * 1000).toFixed(1), rms: audioStats.lastRms });
+      if (audioStats.onsets.length > 40) audioStats.onsets.shift();
+    }
+    audioStats.wasLoud = loudNow;
     audioStats.latencySum += audioStats.latencyMs;
     audioStats.latencyAvgMs = +(audioStats.latencySum / audioStats.packets).toFixed(1);
     audioStats.outLatencyMs = +(outLat * 1000).toFixed(1);
+    onAudioScheduled(sentAt, Date.now() + (startAt - now) * 1000 + outLat * 1000);
   }
 
   function setupAudioChannel(adc) {
@@ -1004,6 +1116,29 @@
       dw: dw, dh: dh
     };
   }
+
+  // Состояние аннотаций, инструментов и курсоров
+  var STROKE_MS = 5000;
+  var STROKE_FADE_MS = 700;
+  var PING_MS = 1600;
+  var TEXT_MS = 8000;
+  var TEXT_FADE_MS = 700;
+  var textSize = 0.034;
+  var inkStrokes = [];
+  var inkIdSeq = 0;
+  var inkPings = [];
+  var inkTexts = [];
+  var inkTimer = null;
+  var inkRaf = 0;
+  var inkDrawing = null;
+  var penColor = '#ffd23f';
+  var penWidth = 0.006;
+  var mode = 'control';
+  var pointerDown = false;
+  var lastMove = 0;
+  var remoteCursors = {};
+  var cursorRaf = 0;
+  var lastCursorSent = 0;
 
   function resizeInk() {
     var dpr = window.devicePixelRatio || 1;
@@ -1832,6 +1967,8 @@
   gsetOverlay.checked = statsOverlay;
   document.body.classList.toggle('no-stats', !statsOverlay);
   setInterval(updateStats, 1000);
+  setInterval(avSyncTick, 1000);
+  setInterval(sendAvPing, 2000);
   initSignal();
 
   if (video.requestVideoFrameCallback) {
@@ -1871,6 +2008,9 @@
     get videoStat() { return lastVideoStat; },
     get warnVisible() { return warnEl.classList.contains('visible'); },
     get remoteCursors() { return remoteCursors; },
+    get avSync() { return avSync; },
+    get videoReceiver() { return videoReceiver; },
+    get clockOffset() { return clockOffset; },
     setMode,
     resetAnnotations,
     undoLast,

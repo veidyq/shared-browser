@@ -297,7 +297,7 @@
 </style>
 </head>
 <body>
-<webview id="view" class="tab-view" src="https://yandex.ru" allowpopups></webview>
+<webview id="view" class="tab-view" src="https://ya.ru" allowpopups></webview>
 <canvas id="ink" width="1920" height="1080"></canvas>
 <canvas id="cursors" width="1920" height="1080"></canvas>
 
@@ -316,7 +316,7 @@
     <button class="icon-btn" id="reload" title="Обновить">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
     </button>
-    <input id="addr" spellcheck="false" placeholder="Адрес сайта или поиск" value="https://yandex.ru">
+    <input id="addr" spellcheck="false" placeholder="Адрес сайта или поиск" value="https://ya.ru">
     <button class="icon-btn" id="source-btn" title="Показать окно обычного браузера (для DRM-сайтов)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/></svg>
     </button>
@@ -387,6 +387,14 @@
             <option value="auto">Авто (HEVC/H264)</option>
             <option value="h265">HEVC (H265)</option>
             <option value="h264">H264</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div><label for="set-fps">Лимит кадров</label><div class="set-hint">60 снижает нагрузку на кодировщик и слабый канал</div></div>
+          <select id="set-fps">
+            <option value="0">Как у хоста</option>
+            <option value="60">60 FPS</option>
+            <option value="30">30 FPS</option>
           </select>
         </div>
         <div class="set-row">

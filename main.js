@@ -30,6 +30,11 @@ const FORCE_SCREEN = (() => {
   return w >= 640 && h >= 360 && w <= 7680 && h <= 4320 ? { w, h } : null;
 })();
 
+// Плееры на сайтах должны запускаться сами, в том числе со звуком.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Меньше буфер звукового устройства: ниже задержка звука у гостя и захвата.
+app.commandLine.appendSwitch('audio-buffer-size', '128');
+
 // Раздельные кэши для ролей: иначе два экземпляра на одном ПК (хост и гость)
 // дерутся за один каталог Chromium и сыплют ошибками дискового кэша.
 const ROLE = process.argv.includes('--guest') ? 'guest' : process.argv.includes('--host') ? 'host' : 'main';
@@ -48,6 +53,8 @@ if (dbgArg) {
 
 let indexWin = null;
 let hostWin = null;
+let shareActive = false; // идёт показ: автообновление не прерывает его
+const autoUpdate = { busy: false, pending: null, installing: false };
 let guestWin = null;
 let viewContents = null;
 let viewSize = { w: 1920, h: 1080 };
@@ -187,11 +194,27 @@ async function loadExtDir(dir) {
     loadedExt.set(abs, { path: abs, id: '', name: path.basename(abs), version: '', ok: false, error: err.message });
   }
 }
+function unpackedPath(p) {
+  return String(p).includes('app.asar') ? String(p).replace(/app\.asar(?=[\/]|$)/, 'app.asar.unpacked') : String(p);
+}
+async function loadBundledExtensions() {
+  // AdGuard AdBlocker поставляется с приложением и загружается всегда.
+  try {
+    const dir = unpackedPath(path.join(__dirname, 'vendor', 'adguard'));
+    const abs = path.resolve(dir);
+    if (fs.existsSync(path.join(abs, 'manifest.json')) && !loadedExt.has(abs)) {
+      await loadExtDir(abs);
+    }
+  } catch (err) {
+    console.error('bundled extension:', err && err.message ? err.message : err);
+  }
+}
 async function loadSavedExtensions() {
   const st = loadSettings();
   for (const dir of Array.isArray(st.extensions) ? st.extensions : []) {
     if (dir && fs.existsSync(dir)) await loadExtDir(dir);
   }
+  await loadBundledExtensions();
 }
 function extensionList() {
   return [...loadedExt.values()];
@@ -335,6 +358,8 @@ ipcMain.handle('update-install', (e, filePath) => {
     return { ok: false, error: 'файл не найден' };
   }
   if (!fs.existsSync(abs)) return { ok: false, error: 'файл не найден' };
+  // QA-хук: проверить скачивание обновления без запуска установщика.
+  if (process.env.SB_QA_NO_INSTALL === '1') return { ok: false, error: 'QA: установка отключена' };
   try {
     const child = spawn(abs, ['/S', '--updated'], { detached: true, stdio: 'ignore' });
     child.unref();
@@ -344,6 +369,62 @@ ipcMain.handle('update-install', (e, filePath) => {
     return { ok: false, error: (err && err.message) || 'не удалось запустить' };
   }
 });
+
+// Автообновление: при старте и раз в 6 часов проверяем GitHub Releases,
+// тихо скачиваем установщик и ставим его, как только не идёт показ.
+function broadcast(channel, payload) {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send(channel, payload);
+  }
+}
+
+function safeAssetName(name) {
+  const base = path.basename(String(name || 'SharedBrowser-Setup.exe')).replace(/[^\w.\-]+/g, '_');
+  return /\.exe$/i.test(base) ? base : 'SharedBrowser-Setup.exe';
+}
+
+function tryInstallPendingUpdate() {
+  const p = autoUpdate.pending;
+  if (!p || autoUpdate.installing || shareActive) return;
+  autoUpdate.installing = true;
+  broadcast('auto-update', { stage: 'installing', version: p.version });
+  if (process.env.SB_QA_NO_INSTALL === '1') { autoUpdate.installing = false; return; }
+  try {
+    const child = spawn(p.file, ['/S', '--updated'], { detached: true, stdio: 'ignore' });
+    child.unref();
+    setTimeout(() => { try { app.quit(); } catch {} }, 800);
+  } catch (err) {
+    autoUpdate.installing = false;
+  }
+}
+
+async function autoUpdateTick() {
+  if (autoUpdate.busy || autoUpdate.pending || autoUpdate.installing) return;
+  autoUpdate.busy = true;
+  try {
+    const res = await checkUpdate();
+    if (!res || !res.ok || !res.hasUpdate || !res.asset) return;
+    broadcast('auto-update', { stage: 'found', version: res.latest });
+    const dir = path.join(app.getPath('userData'), 'updates');
+    const dest = path.join(dir, safeAssetName(res.asset.name));
+    let file = '';
+    if (fs.existsSync(dest) && (!res.asset.size || fs.statSync(dest).size === Number(res.asset.size))) {
+      file = dest;
+    } else {
+      const dl = await downloadUpdate(res.asset);
+      if (!dl.ok) return;
+      file = dl.path;
+    }
+    autoUpdate.pending = { version: res.latest, file };
+    broadcast('auto-update', { stage: 'ready', version: res.latest });
+    tryInstallPendingUpdate();
+  } catch (err) {
+    // автообновление не должно мешать работе приложения
+  } finally {
+    autoUpdate.busy = false;
+  }
+}
+
 
 // ---------------------------------------------------------------------------
 // Окна
@@ -635,13 +716,18 @@ ipcMain.on('allow-control', (e, value) => {
 });
 
 ipcMain.on('sharing', (e, value) => {
+  shareActive = Boolean(value);
   if (value) {
     if (sleepBlocker === null || !powerSaveBlocker.isStarted(sleepBlocker)) {
       sleepBlocker = powerSaveBlocker.start('prevent-display-sleep');
     }
-  } else if (sleepBlocker !== null) {
-    try { powerSaveBlocker.stop(sleepBlocker); } catch {}
-    sleepBlocker = null;
+  } else {
+    if (sleepBlocker !== null) {
+      try { powerSaveBlocker.stop(sleepBlocker); } catch {}
+      sleepBlocker = null;
+    }
+    // Показ закончился — можно тихо доустановить скачанное обновление.
+    tryInstallPendingUpdate();
   }
 });
 
@@ -735,6 +821,26 @@ ipcMain.on('guest-input', (e, msg) => applyGuestInput(msg));
 // ---------------------------------------------------------------------------
 // Сессия: нормальный User-Agent и захват webview/окна со звуком
 
+const YANDEX_QUIET_JS = (() => {
+  try { return fs.readFileSync(path.join(__dirname, 'yandex-quiet.js'), 'utf8'); } catch { return ''; }
+})();
+let yandexQuietBound = false;
+function bindYandexQuiet() {
+  if (yandexQuietBound) return;
+  yandexQuietBound = true;
+  app.on('web-contents-created', (e, contents) => {
+    try {
+      if (contents.getType() !== 'webview') return;
+    } catch { return; }
+    const run = () => {
+      if (!YANDEX_QUIET_JS) return;
+      contents.executeJavaScript(YANDEX_QUIET_JS, false).catch(() => {});
+    };
+    contents.on('dom-ready', run);
+    contents.on('did-navigate-in-page', run);
+  });
+}
+
 function setupSession() {
   const ses = session.defaultSession;
   const ua = ses.getUserAgent()
@@ -798,6 +904,8 @@ function setupSession() {
 // ---------------------------------------------------------------------------
 // Запуск
 
+bindYandexQuiet();
+
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   setupSession();
@@ -817,6 +925,11 @@ app.whenReady().then(async () => {
     createGuestWindow(guestCode, guestName, signalUrl);
   } else {
     createIndexWindow();
+  }
+
+  if (process.env.SB_QA_NO_AUTO_UPDATE !== '1') {
+    setTimeout(autoUpdateTick, 8000);
+    setInterval(autoUpdateTick, 6 * 60 * 60 * 1000);
   }
 
   console.log('ROOM', TOKEN);

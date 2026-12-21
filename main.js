@@ -13,6 +13,12 @@ const https = require('https');
 const http = require('http');
 const { spawn } = require('child_process');
 const { WebSocketServer } = require('ws');
+const { createVpn } = require('./vpn');
+
+// Сессия вкладок браузера: отдельный профиль от host.html, чтобы прокси VPN
+// действовал только на сайты, а сигналинг, WebRTC и остальное приложение шли напрямую.
+const WEB_PARTITION = 'persist:web';
+function webSession() { return session.fromPartition(WEB_PARTITION); }
 
 const TOKEN = crypto.randomBytes(4).toString('hex'); // 8 hex-символов — код комнаты
 const AUTOSTART = process.argv.includes('--autostart');
@@ -69,6 +75,7 @@ const DISCOVER_PORT = 47611;
 const UPDATE_REPO = 'veidyq/shared-browser';
 let signalHub = null;
 let signalDisc = null;
+let vpn = null;
 
 // ---------------------------------------------------------------------------
 // Настройки (кодек, битрейт, расширения), общие для окон роли
@@ -185,10 +192,11 @@ const loadedExt = new Map();
 async function loadExtDir(dir) {
   const abs = path.resolve(dir);
   try {
-    const exts = session.defaultSession.extensions;
+    const ses = webSession();
+    const exts = ses.extensions;
     const ext = exts && typeof exts.loadExtension === 'function'
       ? await exts.loadExtension(abs, { allowFileAccess: true })
-      : await session.defaultSession.loadExtension(abs, { allowFileAccess: true });
+      : await ses.loadExtension(abs, { allowFileAccess: true });
     loadedExt.set(abs, { path: abs, id: ext.id, name: ext.name || path.basename(abs), version: ext.version || '', ok: true });
   } catch (err) {
     loadedExt.set(abs, { path: abs, id: '', name: path.basename(abs), version: '', ok: false, error: err.message });
@@ -674,9 +682,10 @@ ipcMain.handle('extension-remove', async (e, dir) => {
   const info = loadedExt.get(abs);
   if (info && info.id) {
     try {
-      const exts = session.defaultSession.extensions;
+      const ses = webSession();
+      const exts = ses.extensions;
       if (exts && typeof exts.removeExtension === 'function') exts.removeExtension(info.id);
-      else session.defaultSession.removeExtension(info.id);
+      else ses.removeExtension(info.id);
     } catch {}
   }
   loadedExt.delete(abs);
@@ -841,18 +850,7 @@ function bindYandexQuiet() {
   });
 }
 
-function setupSession() {
-  const ses = session.defaultSession;
-  const ua = ses.getUserAgent()
-    .replace(/\sElectron\/[\d.]+/i, '')
-    .replace(/\sshared-browser\/[\d.]+/i, '')
-    .replace(/\s{2,}/g, ' ');
-  ses.setUserAgent(ua);
-
-  ses.setPermissionRequestHandler((wc, permission, callback) => callback(true));
-  ses.setPermissionCheckHandler(() => true);
-
-  ses.on('will-download', (event, item) => {
+function handleWillDownload(event, item) {
     const name = item.getFilename();
     let savePath = '';
     if (process.env.SB_QA_DOWNLOAD_DIR) {
@@ -872,7 +870,20 @@ function setupSession() {
     item.once('done', (e, state) => {
       if (hostWin && !hostWin.isDestroyed()) hostWin.webContents.send('download-done', { name, path: savePath, state });
     });
-  });
+  }
+
+function setupSession() {
+  const ses = session.defaultSession;
+  const ua = ses.getUserAgent()
+    .replace(/\sElectron\/[\d.]+/i, '')
+    .replace(/\sshared-browser\/[\d.]+/i, '')
+    .replace(/\s{2,}/g, ' ');
+  ses.setUserAgent(ua);
+
+  ses.setPermissionRequestHandler((wc, permission, callback) => callback(true));
+  ses.setPermissionCheckHandler(() => true);
+
+  ses.on('will-download', handleWillDownload);
 
   ses.setDisplayMediaRequestHandler(async (request, callback) => {
     if (captureMode === 'window' && selectedSourceId) {
@@ -899,6 +910,14 @@ function setupSession() {
     }
     callback(null);
   });
+
+  // Сессия вкладок: тот же UA, права и скачивания; захват экрана сайтам не нужен.
+  const web = webSession();
+  web.setUserAgent(ua);
+  web.setPermissionRequestHandler((wc, permission, callback) => callback(true));
+  web.setPermissionCheckHandler(() => true);
+  web.on('will-download', handleWillDownload);
+  web.setDisplayMediaRequestHandler((request, callback) => callback(null));
 }
 
 // ---------------------------------------------------------------------------
@@ -910,6 +929,10 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   setupSession();
   await loadSavedExtensions();
+  if (ROLE !== 'guest') {
+    vpn = createVpn({ partition: WEB_PARTITION, getSettings: loadSettings, saveSettings });
+    vpn.init();
+  }
 
   const argv = process.argv.slice(1);
   const guestIdx = argv.indexOf('--guest');

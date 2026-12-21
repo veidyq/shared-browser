@@ -285,6 +285,16 @@
     border: 1px solid var(--border); border-radius: 8px; font: inherit; outline: none;
   }
   .set-row select:focus { border-color: var(--accent); }
+  .set-row input[type="text"] {
+    height: 32px; min-width: 220px; width: min(360px, 46%);
+    padding: 0 8px; background: #0c0e12; color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; font: inherit; outline: none;
+  }
+  .set-row input[type="text"]:focus { border-color: var(--accent); }
+  .set-row .set-hint.err { color: var(--danger); }
+  .set-row .vpn-row { display: flex; align-items: center; gap: 8px; flex: none; }
+  .set-row .vpn-row select { min-width: 0; width: 214px; }
+  .set-row .vpn-row select:disabled { opacity: .5; }
   #ext-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
   .ext-item {
     display: flex; align-items: center; gap: 8px; padding: 7px 9px;
@@ -297,7 +307,7 @@
 </style>
 </head>
 <body>
-<webview id="view" class="tab-view" src="https://ya.ru" allowpopups></webview>
+<webview id="view" class="tab-view" partition="persist:web" src="https://ya.ru" allowpopups></webview>
 <canvas id="ink" width="1920" height="1080"></canvas>
 <canvas id="cursors" width="1920" height="1080"></canvas>
 
@@ -416,6 +426,24 @@
         <div class="set-row">
           <div><label for="set-warn">Предупреждать о нехватке канала</label><div class="set-hint">Спрашивать, снизить ли качество, вместо молчаливой деградации</div></div>
           <label class="switch"><input type="checkbox" id="set-warn" checked><span class="track"></span></label>
+        </div>
+      </div>
+      <div class="set-section">
+        <div class="set-title">VPN для сайтов</div>
+        <div class="set-row">
+          <div><label for="set-vpn">Сайты через VPN</label><div class="set-hint">Только вкладки браузера; трансляция, сигналинг и остальной интернет идут напрямую</div></div>
+          <label class="switch"><input type="checkbox" id="set-vpn"><span class="track"></span></label>
+        </div>
+        <div class="set-row">
+          <div><label for="vpn-url">Ссылка подписки</label><div class="set-hint">Xray JSON; хранится только на этом ПК</div></div>
+          <input id="vpn-url" type="text" placeholder="https://…" spellcheck="false" autocomplete="off">
+        </div>
+        <div class="set-row">
+          <div><label for="vpn-node">Узел</label><div class="set-hint" id="vpn-status">Выключен</div></div>
+          <div class="vpn-row">
+            <select id="vpn-node"></select>
+            <button class="small-btn" id="vpn-refresh">Обновить</button>
+          </div>
         </div>
       </div>
       <div class="set-section">

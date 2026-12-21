@@ -1,7 +1,7 @@
 {
   "name": "shared-browser",
   "productName": "Shared Browser",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "Один браузер на двоих: хост показывает сайт, гость смотрит и управляет",
   "main": "main.js",
@@ -37,7 +37,9 @@
       "icon.png",
       "package.json",
       "yandex-quiet.js",
-      "vendor/adguard/**/*"
+      "vpn.js",
+      "vendor/adguard/**/*",
+      "vendor/xray/**/*"
     ],
     "win": {
       "target": [
@@ -70,7 +72,8 @@
       "artifactName": "SharedBrowser-${version}-portable.${ext}"
     },
     "asarUnpack": [
-      "vendor/adguard/**"
+      "vendor/adguard/**",
+      "vendor/xray/**"
     ]
   }
 }

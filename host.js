@@ -44,6 +44,11 @@ const updateVersion = $('update-version');
 const updateStatus = $('update-status');
 const updateCheckBtn = $('update-check');
 const updateInstallBtn = $('update-install');
+const setVpn = $('set-vpn');
+const vpnUrl = $('vpn-url');
+const vpnNode = $('vpn-node');
+const vpnRefresh = $('vpn-refresh');
+const vpnStatus = $('vpn-status');
 
 const SIGNAL_BROKERS = [
   'wss://broker.emqx.io:8084/mqtt',
@@ -744,6 +749,7 @@ function createTab(url, existingView) {
   };
   if (!existingView) {
     view.className = 'tab-view';
+    view.setAttribute('partition', 'persist:web');
     view.setAttribute('allowpopups', '');
     view.src = tab.url;
     document.body.insertBefore(view, document.body.firstChild);
@@ -1630,9 +1636,88 @@ ipcRenderer.on('auto-update', (e, info) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// VPN для сайтов: настройки и статус (ядро Xray запускает main.js)
+
+let vpnState = { enabled: false, phase: 'off', text: 'Выключен', subUrl: '', node: 0, nodes: [] };
+let vpnApplying = false;
+
+function renderVpnState(st) {
+  if (!st) return;
+  vpnState = st;
+  if (setVpn) setVpn.checked = Boolean(st.enabled);
+  if (vpnUrl && document.activeElement !== vpnUrl) vpnUrl.value = st.subUrl || '';
+  const nodes = st.nodes || [];
+  if (vpnNode) {
+    vpnNode.textContent = '';
+    for (let i = 0; i < nodes.length; i++) {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = nodes[i].name + (nodes[i].net ? ' · ' + nodes[i].net : '');
+      vpnNode.appendChild(o);
+    }
+    vpnNode.disabled = !nodes.length || vpnApplying;
+    vpnNode.value = String(Math.min(st.node || 0, Math.max(0, nodes.length - 1)));
+  }
+  if (vpnRefresh) vpnRefresh.disabled = vpnApplying || st.phase === 'loading' || st.phase === 'starting';
+  if (vpnStatus) {
+    vpnStatus.textContent = st.text || 'Выключен';
+    vpnStatus.classList.toggle('err', st.phase === 'error');
+  }
+}
+
+async function refreshVpnState() {
+  try { renderVpnState(await ipcRenderer.invoke('vpn-get')); } catch {}
+}
+
+async function applyVpn(patch, reload) {
+  if (vpnApplying) return;
+  vpnApplying = true;
+  if (vpnStatus) vpnStatus.textContent = 'Применяю…';
+  if (vpnRefresh) vpnRefresh.disabled = true;
+  try {
+    renderVpnState(await ipcRenderer.invoke('vpn-set', patch));
+  } catch {}
+  vpnApplying = false;
+  renderVpnState(vpnState);
+  if (reload) { try { webview.reload(); } catch {} }
+}
+
+ipcRenderer.on('vpn-state', (e, st) => renderVpnState(st));
+refreshVpnState();
+
+if (setVpn) setVpn.addEventListener('change', () => {
+  const want = setVpn.checked;
+  const url = ((vpnUrl && vpnUrl.value) || vpnState.subUrl || '').trim();
+  if (want && !url) {
+    setVpn.checked = false;
+    if (vpnStatus) { vpnStatus.textContent = 'Укажи ссылку подписки'; vpnStatus.classList.add('err'); }
+    if (vpnUrl) vpnUrl.focus();
+    return;
+  }
+  applyVpn({ enabled: want }, true);
+});
+if (vpnUrl) vpnUrl.addEventListener('change', () => {
+  const url = vpnUrl.value.trim();
+  if (url === (vpnState.subUrl || '')) return;
+  applyVpn({ subUrl: url }, Boolean(vpnState.enabled));
+});
+if (vpnNode) vpnNode.addEventListener('change', () => {
+  applyVpn({ node: Number(vpnNode.value) || 0 }, Boolean(vpnState.enabled && vpnState.phase === 'on'));
+});
+if (vpnRefresh) vpnRefresh.addEventListener('click', async () => {
+  if (vpnApplying) return;
+  vpnApplying = true;
+  renderVpnState(vpnState);
+  try { renderVpnState(await ipcRenderer.invoke('vpn-refresh')); } catch {}
+  vpnApplying = false;
+  renderVpnState(vpnState);
+});
+
 async function openSettings() {
   showUi(false);
   fillSettingsUi();
+  refreshVpnState();
   settingsModal.classList.remove('hidden');
   if (!updateChecked) { updateChecked = true; checkUpdates(true); }
   await refreshExtList();

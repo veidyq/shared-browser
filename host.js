@@ -351,6 +351,7 @@ function onSignal(m) {
         try { activeTab.view.send('sb-guest-joined', { name: g.name }); } catch {}
       }
       renderGuests();
+      sendControlState(g);
     } else {
       g.lastHelloAt = now;
       const nm = String(m.name || '').trim().slice(0, 32);
@@ -1233,7 +1234,11 @@ function kickAllGuests() {
 
 function sendControlState(g) {
   if (!g) return;
-  sendToGuest(g, { type: 'control', allowed: Boolean(g.allowControl) && captureKind === 'webview' && !blocked });
+  const allowed = Boolean(g.allowControl) && captureKind === 'webview' && !blocked;
+  if (sendToGuest(g, { type: 'control', allowed })) return;
+  // Канал данных ещё не открыт — сообщаем состояние управления через сигналинг,
+  // чтобы гость уже видел актуальный режим (и бейдж) до начала показа.
+  publish({ type: 'control', to: g.sid, sid: g.sid, allowed });
 }
 
 function setGuestControl(sid, value, silent) {

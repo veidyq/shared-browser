@@ -420,6 +420,14 @@ function createVpn({ partition, getSettings, saveSettings }) {
     if (!state.enabled) {
       await stopCore();
       setPhase('off', 'Выключен · вкладки идут напрямую');
+      // Даже выключенным показываем список узлов в настройках: если кэша нет
+      // или ссылка сменилась — тихо подтягиваем подписку (ядро не запускаем).
+      if (state.subUrl && fs.existsSync(xrayExe()) && (cache.url !== state.subUrl || !nodes.length)) {
+        try {
+          await ensureNodes(state.subUrl, false);
+          state.node = Math.max(0, Math.min(Math.max(0, nodes.length - 1), state.node));
+        } catch {}
+      }
       state.nodes = nodes;
       sendState();
       return;

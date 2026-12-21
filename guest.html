@@ -508,6 +508,16 @@
     overlay.classList.add('hidden');
     setBadge(controlAllowed ? 'Подключено' : 'Подключено · управление выключено', 'on');
   }
+  function applyControlAllowed(allowed, fromSignal) {
+    controlAllowed = Boolean(allowed);
+    if (!controlAllowed) {
+      if (textEntry.classList.contains('visible')) closeTextEntry();
+      if (mode !== 'control') setMode('control');
+    }
+    updateAnnotTools();
+    if (connected) hideOverlay();
+    else if (!fromSignal) setBadge(controlAllowed ? 'Подключено' : 'Подключено · управление выключено', 'on');
+  }
 
   function isSignalOnline() {
     return wsOnline || onlineClients.size > 0;
@@ -724,6 +734,8 @@
       setStatus('В комнате уже максимум гостей', 'err');
     } else if (m.type === 'info') {
       if (m.text) showToast(String(m.text).slice(0, 140));
+    } else if (m.type === 'control') {
+      applyControlAllowed(m.allowed, true);
     }
   }
 
@@ -771,14 +783,7 @@
         if (!msg || typeof msg !== 'object') return;
         if (msg.t === 'avpong') { handleAvPong(msg); return; }
         if (msg.type === 'control') {
-          controlAllowed = Boolean(msg.allowed);
-          if (!controlAllowed) {
-            if (textEntry.classList.contains('visible')) closeTextEntry();
-            if (mode !== 'control') setMode('control');
-          }
-          updateAnnotTools();
-          if (connected) hideOverlay();
-          else setBadge(controlAllowed ? 'Подключено' : 'Подключено · управление выключено', 'on');
+          applyControlAllowed(msg.allowed, false);
         } else if (msg.type === 'ink' && msg.op) {
           applyRelayedInk(msg.op);
         } else if (msg.type === 'cursors' && Array.isArray(msg.list)) {
@@ -2014,6 +2019,8 @@
     setMode,
     resetAnnotations,
     undoLast,
+    showWarn,
+    hideWarn,
   };
 })();
 </script>

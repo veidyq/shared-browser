@@ -1,7 +1,7 @@
 {
   "name": "shared-browser",
   "productName": "Shared Browser",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "Один браузер на двоих: хост показывает сайт, гость смотрит и управляет",
   "main": "main.js",

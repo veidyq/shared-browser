@@ -1,0 +1,71 @@
+{
+  "name": "shared-browser",
+  "productName": "Shared Browser",
+  "version": "1.0.1",
+  "private": true,
+  "description": "Один браузер на двоих: хост показывает сайт, гость смотрит и управляет",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis portable"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "^26.0.12"
+  },
+  "author": "VEIDY",
+  "license": "UNLICENSED",
+  "build": {
+    "appId": "ru.sharedbrowser.app",
+    "productName": "Shared Browser",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "index.html",
+      "host.html",
+      "host.js",
+      "guest.html",
+      "preload.js",
+      "mqtt-lite.js",
+      "icon.ico",
+      "icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "icon.ico",
+      "artifactName": "SharedBrowser-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Shared Browser",
+      "artifactName": "SharedBrowser-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "SharedBrowser-${version}-portable.${ext}"
+    }
+  }
+}

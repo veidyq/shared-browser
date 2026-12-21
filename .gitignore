@@ -1,0 +1,5 @@
+node_modules/
+dist/
+_qa/
+_dev_*
+*.log

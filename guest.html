@@ -1,0 +1,1881 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Смотрим вместе</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: rgba(21, 24, 30, 0.92);
+    --border: #262b35;
+    --text: #e9ebef;
+    --muted: #8b93a3;
+    --ok: #22c55e;
+    --warn: #eab308;
+    --err: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.4 "Segoe UI", system-ui, Arial, sans-serif;
+  }
+  #stage {
+    position: fixed; inset: 0; background: #000;
+    display: flex; align-items: center; justify-content: center;
+    outline: none; user-select: none;
+  }
+  #video {
+    width: 100%; height: 100%; object-fit: contain; background: #000;
+    display: block;
+  }
+  #ink {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none;
+  }
+  #overlay {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(6, 7, 10, 0.55);
+    transition: opacity .25s ease;
+  }
+  #overlay.hidden { opacity: 0; pointer-events: none; }
+  #status {
+    max-width: 80%;
+    padding: 14px 22px; border-radius: 12px;
+    background: var(--panel); border: 1px solid var(--border);
+    font-size: 14px; text-align: center; color: var(--text);
+  }
+  #badge {
+    position: fixed; left: 14px; top: 14px;
+    display: flex; align-items: center; gap: 7px;
+    padding: 6px 10px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--border);
+    color: var(--muted); font-size: 12px;
+    opacity: .8; transition: opacity .2s ease;
+  }
+  #badge:hover { opacity: 1; }
+  #badge .bdot { width: 7px; height: 7px; border-radius: 50%; background: #4b5563; }
+  #badge.on .bdot { background: var(--ok); }
+  #badge.wait .bdot { background: var(--warn); }
+  #badge.err .bdot { background: var(--err); }
+  #bar {
+    position: fixed; right: 14px; bottom: 14px;
+    display: flex; gap: 6px; align-items: center;
+    padding: 5px; border-radius: 10px;
+    background: var(--panel); border: 1px solid var(--border);
+    opacity: 0.35; transition: opacity .2s ease;
+  }
+  #bar:hover { opacity: 1; }
+  #bar button {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 34px; height: 34px;
+    background: transparent; color: var(--text);
+    border: 1px solid transparent; border-radius: 8px; cursor: pointer;
+  }
+  #bar button:hover { background: rgba(255, 255, 255, 0.08); border-color: var(--border); }
+  #bar button.active { background: rgba(59, 130, 246, 0.28); border-color: #3b82f6; color: #fff; }
+  #bar button:disabled { opacity: 0.3; cursor: default; }
+  #bar button:disabled:hover { background: transparent; border-color: transparent; }
+  #bar svg { width: 18px; height: 18px; display: block; }
+  #bar .sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; }
+  #ink, #cursors {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none;
+  }
+  #cursors { z-index: 2; }
+
+  #stats {
+    position: fixed; right: 14px; top: 14px; z-index: 4;
+    max-width: 320px; padding: 8px 10px;
+    background: rgba(12, 14, 18, 0.86); border: 1px solid var(--border);
+    border-radius: 8px; color: #cfd5df; font-size: 11px; line-height: 1.55;
+    font-variant-numeric: tabular-nums; white-space: pre-line;
+    pointer-events: none;
+  }
+  body.no-stats #stats { display: none; }
+
+  #warn {
+    position: fixed; left: 50%; bottom: 68px; transform: translateX(-50%);
+    z-index: 24; display: none; align-items: center; gap: 10px;
+    max-width: min(720px, 92vw); padding: 10px 12px;
+    background: #1b1a14; border: 1px solid #5b4b16; border-radius: 10px;
+    color: var(--text); font-size: 13px;
+  }
+  #warn.visible { display: flex; }
+  #warn-text { flex: 1; min-width: 0; }
+  #warn button {
+    height: 30px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+    font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap;
+    background: #3b82f6; color: #fff; border: 0;
+  }
+  #warn button:hover { background: #2f6fe0; }
+  #warn button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+  #warn button.ghost:hover { color: var(--text); }
+
+  #annot-opts {
+    position: fixed; right: 14px; bottom: 62px; z-index: 6;
+    display: none; align-items: center; gap: 6px;
+    padding: 6px 8px; border-radius: 10px;
+    background: var(--panel); border: 1px solid var(--border);
+  }
+  #annot-opts.visible { display: flex; }
+  #annot-opts .swatch {
+    width: 20px; height: 20px; padding: 0; border-radius: 50%;
+    border: 2px solid transparent; cursor: pointer;
+  }
+  #annot-opts .swatch.active { border-color: #fff; }
+  #annot-opts .wbtn {
+    height: 24px; padding: 0 8px; border-radius: 6px; cursor: pointer;
+    background: transparent; color: var(--muted);
+    border: 1px solid transparent; font-size: 11px;
+  }
+  #annot-opts .wbtn:hover { color: var(--text); }
+  #annot-opts .wbtn.active { color: #fff; border-color: var(--accent); }
+  #annot-opts .opt-sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; }
+
+  #text-entry {
+    position: fixed; z-index: 12; display: none; gap: 6px;
+    padding: 6px; border-radius: 10px;
+    background: var(--panel); border: 1px solid var(--border);
+  }
+  #text-entry.visible { display: flex; }
+  #text-entry input {
+    width: 220px; height: 30px; padding: 0 9px;
+    background: #0c0e12; color: var(--text);
+    border: 1px solid var(--border); border-radius: 7px;
+    font: inherit; outline: none;
+  }
+  #text-entry input:focus { border-color: var(--accent); }
+  #text-entry button {
+    height: 30px; padding: 0 10px; border-radius: 7px; cursor: pointer;
+    background: var(--accent); color: #fff; border: 0; font: inherit; font-size: 12px; font-weight: 600;
+  }
+
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 30;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(5, 6, 9, 0.7);
+  }
+  .modal-backdrop.hidden { display: none; }
+  .modal-card {
+    width: min(420px, 90vw);
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 14px; overflow: hidden;
+  }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 13px 16px; border-bottom: 1px solid var(--border);
+    font-size: 14px; font-weight: 600;
+  }
+  .modal-head button {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: transparent; color: var(--muted); border: 0;
+    cursor: pointer; font-size: 18px; line-height: 1;
+  }
+  .modal-head button:hover { background: rgba(255,255,255,.06); color: var(--text); }
+  .modal-body { padding: 12px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .set-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+  .set-row .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .switch { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; cursor: pointer; user-select: none; }
+  .switch input { display: none; }
+  .switch .track {
+    width: 34px; height: 20px; border-radius: 10px;
+    background: #2a303b; position: relative; transition: background .15s ease; flex: none;
+  }
+  .switch .track::after {
+    content: ""; position: absolute; left: 2px; top: 2px;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #9aa3b2; transition: transform .15s ease, background .15s ease;
+  }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(14px); background: #fff; }
+  .modal-note { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="stage" tabindex="0">
+  <video id="video" autoplay playsinline></video>
+  <audio id="audio" autoplay playsinline></audio>
+  <canvas id="ink"></canvas>
+  <canvas id="cursors"></canvas>
+  <div id="badge" class="wait"><span class="bdot"></span><span id="badge-text">Подключаюсь…</span></div>
+  <div id="overlay"><div id="status">Подключаюсь…</div></div>
+  <div id="stats"></div>
+  <div id="bar">
+    <button id="pen" title="Рисовать на экране">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4.5-1 10-10a2.12 2.12 0 0 0-3-3l-10 10L4 20z"/><path d="M13.5 6.5l4 4"/></svg>
+    </button>
+    <button id="ping" title="Показать место — кольцо на экране">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+    </button>
+    <button id="text" title="Текст на экране">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14M12 6v13M8.5 19h7"/></svg>
+    </button>
+    <button id="undo" title="Отменить последнее" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 0 10h-2"/></svg>
+    </button>
+    <button id="clear" title="Стереть всё" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+    </button>
+    <span class="sep"></span>
+    <button id="mute" title="Звук">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>
+    </button>
+    <button id="fs" title="Во весь экран">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+    <button id="gsettings-btn" title="Настройки">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.6 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </div>
+</div>
+
+<div id="annot-opts">
+  <button class="swatch active" data-c="#ffd23f" style="background:#ffd23f" title="Жёлтый"></button>
+  <button class="swatch" data-c="#ffffff" style="background:#ffffff" title="Белый"></button>
+  <button class="swatch" data-c="#5eead4" style="background:#5eead4" title="Бирюзовый"></button>
+  <button class="swatch" data-c="#f9a8d4" style="background:#f9a8d4" title="Розовый"></button>
+  <button class="swatch" data-c="#93c5fd" style="background:#93c5fd" title="Голубой"></button>
+  <span class="opt-sep"></span>
+  <button class="wbtn" data-w="0.003" title="Тонко">Тонко</button>
+  <button class="wbtn active" data-w="0.006" title="Средне">Средне</button>
+  <button class="wbtn" data-w="0.012" title="Толсто">Толсто</button>
+</div>
+
+<div id="text-entry">
+  <input id="text-input" type="text" maxlength="240" placeholder="Текст на экране" spellcheck="false">
+  <button id="text-send" type="button">Поставить</button>
+</div>
+
+<div id="warn">
+  <span id="warn-text"></span>
+  <button id="warn-action"></button>
+  <button id="warn-dismiss" class="ghost">Не сейчас</button>
+</div>
+
+<div id="gsettings" class="modal-backdrop hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <span>Настройки</span>
+      <button id="gsettings-close" title="Закрыть">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="set-row">
+        <div><div>Статистика поверх видео</div><div class="hint">FPS, битрейт, буфер, потери и звук</div></div>
+        <label class="switch"><input type="checkbox" id="gset-overlay" checked><span class="track"></span></label>
+      </div>
+      <div class="modal-note" id="gsettings-note"></div>
+    </div>
+  </div>
+</div>
+<script src="mqtt-lite.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var SIGNAL_BROKERS = [
+    'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt'
+  ];
+  var ICE_SERVERS = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' }
+  ];
+
+  function pcConfig() {
+    if (window.__QA_ICE) return Object.assign({ iceCandidatePoolSize: 2 }, window.__QA_ICE);
+    return { iceServers: ICE_SERVERS, iceCandidatePoolSize: 2 };
+  }
+
+  var code = '';
+  var guestName = 'Гость';
+  var wsUrlParam = '';
+  try {
+    var qs = new URLSearchParams(location.search);
+    code = (qs.get('code') || '').trim().toLowerCase();
+    var nm = (qs.get('name') || '').trim().slice(0, 32);
+    if (nm) guestName = nm;
+    wsUrlParam = (qs.get('signal') || '').trim();
+  } catch (e) {}
+  var topicToHost = 'sb/v2/' + code + '/g2h';
+  var topicToGuest = 'sb/v2/' + code + '/h2g';
+
+  var video = document.getElementById('video');
+  var audio = document.getElementById('audio');
+  var overlay = document.getElementById('overlay');
+  var statusEl = document.getElementById('status');
+  var badge = document.getElementById('badge');
+  var badgeText = document.getElementById('badge-text');
+  var stage = document.getElementById('stage');
+  var muteBtn = document.getElementById('mute');
+  var fsBtn = document.getElementById('fs');
+  var ink = document.getElementById('ink');
+  var inkCtx = ink.getContext('2d');
+  var cursorsCanvas = document.getElementById('cursors');
+  var cursorsCtx = cursorsCanvas.getContext('2d');
+  var penBtn = document.getElementById('pen');
+  var pingBtn = document.getElementById('ping');
+  var textBtn = document.getElementById('text');
+  var undoBtn = document.getElementById('undo');
+  var clearBtn = document.getElementById('clear');
+  var annotOpts = document.getElementById('annot-opts');
+  var textEntry = document.getElementById('text-entry');
+  var textInput = document.getElementById('text-input');
+  var textSend = document.getElementById('text-send');
+  var statsEl = document.getElementById('stats');
+  var warnEl = document.getElementById('warn');
+  var warnText = document.getElementById('warn-text');
+  var warnAction = document.getElementById('warn-action');
+  var warnDismiss = document.getElementById('warn-dismiss');
+  var gsettingsBtn = document.getElementById('gsettings-btn');
+  var gsettings = document.getElementById('gsettings');
+  var gsettingsClose = document.getElementById('gsettings-close');
+  var gsetOverlay = document.getElementById('gset-overlay');
+  var gsettingsNote = document.getElementById('gsettings-note');
+
+  var clients = [];
+  var onlineClients = new Set();
+  var ws = null;
+  var wsOnline = false;
+  var wsRetryTimer = 0;
+  var pc = null;
+  var pcCreatedAt = 0;
+  var audioPc = null; // не используется: звук идёт сырым PCM по DataChannel 'audio'
+  var audioPcCreatedAt = 0;
+  var audioRemoteSet = false;
+  var pendingAudioIce = [];
+  var soundMuted = false;
+  var audioDc = null;
+  var audioCtx = null;
+  var audioGain = null;
+  var audioNextTime = 0;
+  var audioLead = 0.012;
+  var AUDIO_LEAD_MIN = 0.012;
+  var AUDIO_LEAD_MAX = 0.035;
+  var AUDIO_LEAD_EXTRA = 0.008;
+  var audioStats = { packets: 0, underruns: 0, dropped: 0, streak: 0, lastArrivalMs: 0, latencyMs: 0, latencyAvgMs: 0, outLatencyMs: 0, latencySum: 0, lastRms: 0, leadMs: 0, audioLeadMs: 12 };
+  var disconnectTimer = null;
+  var dc = null;
+  var remoteSet = false;
+  var pendingIce = [];
+  var connected = false;
+  var hostBlocked = false; // хозяин кикнул — ждём invite, старые offer игнорируем
+  var controlAllowed = true;
+  var pointerDown = false;
+  var lastMove = 0;
+  var lastCursorSent = 0;
+  var msgSeq = 0;
+  var seenIds = new Set();
+  var sessionId = Math.random().toString(16).slice(2, 10);
+  var reconnectTimer = 0;
+
+  // Аннотации: рисунок, метка «покажи сюда» и текст
+  var penColor = '#ffd23f';
+  var penWidth = 0.006;
+  var textSize = 0.034;
+  var PING_MS = 1600;
+  var STROKE_MS = 5000;
+  var STROKE_FADE_MS = 700;
+  var TEXT_MS = 8000;
+  var TEXT_FADE_MS = 700;
+  var mode = 'control'; // 'control' | 'draw' | 'ping' | 'text'
+  var inkStrokes = [];
+  var inkPings = [];
+  var inkTexts = [];
+  var inkDrawing = null;
+  var inkTimer = null;
+  var inkRaf = 0;
+  var inkIdSeq = 0;
+  var pendingTextPos = null;
+  var remoteCursors = {};
+  var cursorRaf = 0;
+  var statsOverlay = true;
+  var statsBusy = false;
+  var warnCooldownUntil = 0;
+  var lossStreak = 0;
+  var presentedFrames = 0;
+  var prevStats = null;
+  var lastVideoStat = { fps: 0, pres: 0, mbps: 0, jb: 0, loss: 0, codec: '' };
+
+  function setStatus(text, kind) {
+    statusEl.textContent = text;
+    overlay.classList.remove('hidden');
+    setBadge(text, kind);
+  }
+  function setBadge(text, kind) {
+    badgeText.textContent = text;
+    badge.className = kind || 'wait';
+  }
+  function hideOverlay() {
+    overlay.classList.add('hidden');
+    setBadge(controlAllowed ? 'Подключено' : 'Подключено · управление выключено', 'on');
+  }
+
+  function isSignalOnline() {
+    return wsOnline || onlineClients.size > 0;
+  }
+
+  function refreshOnline() {
+    var now = isSignalOnline();
+    if (now === signalOnlineWas) return;
+    signalOnlineWas = now;
+    if (now) {
+      publish({ type: 'hello', sid: sessionId, name: guestName });
+      if (!connected && !hostBlocked) setStatus('Ждём, когда хозяин начнёт показ…', 'wait');
+    } else if (!connected) {
+      setStatus('Нет связи с сервером, переподключаюсь…', 'wait');
+    }
+  }
+  var signalOnlineWas = false;
+
+  function nextId() {
+    msgSeq++;
+    return 'g-' + Date.now().toString(36) + '-' + msgSeq;
+  }
+
+  function publish(obj) {
+    obj.id = obj.id || nextId();
+    obj.from = 'g';
+    obj.v = 3;
+    if (obj.sid === undefined) obj.sid = sessionId;
+    var any = false;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify(obj)); any = true; } catch (e) {}
+    }
+    for (var i = 0; i < clients.length; i++) {
+      if (onlineClients.has(clients[i]) && clients[i].publish(topicToHost, obj)) any = true;
+    }
+    return any;
+  }
+
+  function sendInput(msg) {
+    if (dc && dc.readyState === 'open') {
+      try { dc.send(JSON.stringify(msg)); } catch (e) {}
+    }
+  }
+
+  function closePeer() {
+    if (disconnectTimer) {
+      clearTimeout(disconnectTimer);
+      disconnectTimer = null;
+    }
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = 0;
+    }
+    if (audioDc) { try { audioDc.close(); } catch (e) {} }
+    audioDc = null;
+    if (audioCtx) { try { audioCtx.close(); } catch (e) {} }
+    audioCtx = null;
+    audioGain = null;
+    audioNextTime = 0;
+    if (dc) { try { dc.close(); } catch (e) {} }
+    if (audioPc) { try { audioPc.close(); } catch (e) {} }
+    if (pc) { try { pc.close(); } catch (e) {} }
+    dc = null;
+    pc = null;
+    audioPc = null;
+    pcCreatedAt = 0;
+    audioPcCreatedAt = 0;
+    audioRemoteSet = false;
+    pendingAudioIce = [];
+    remoteSet = false;
+    pendingIce = [];
+    connected = false;
+    pointerDown = false;
+    prevStats = null;
+    lossStreak = 0;
+    closeTextEntry();
+    try { video.srcObject = null; } catch (e) {}
+    try { audio.srcObject = null; } catch (e) {}
+    resetAnnotations(false);
+    remoteCursors = {};
+    if (cursorRaf) { cancelAnimationFrame(cursorRaf); cursorRaf = 0; }
+    cursorsCtx.clearRect(0, 0, cursorsCanvas.width, cursorsCanvas.height);
+    setMode('control');
+    updateAnnotTools();
+  }
+
+  function dropPeer(text) {
+    closePeer();
+    if (text) setStatus(text, 'err');
+  }
+
+  function scheduleReconnect(text) {
+    closePeer();
+    setStatus(text || 'Связь потеряна — переподключаюсь…', 'err');
+    if (hostBlocked) return;
+    publish({ type: 'hello', sid: sessionId, name: guestName, reconnect: true });
+  }
+
+  function initWs() {
+    if (!wsUrlParam) return;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+    var sock;
+    try { sock = new WebSocket(wsUrlParam); } catch (e) {
+      wsRetryTimer = setTimeout(initWs, 1500);
+      return;
+    }
+    ws = sock;
+    sock.onopen = function () {
+      if (ws !== sock) return;
+      wsOnline = true;
+      try { sock.send(JSON.stringify({ type: 'join', role: 'guest', room: code, sid: sessionId })); } catch (e) {}
+      refreshOnline();
+    };
+    sock.onmessage = function (ev) {
+      if (ws !== sock) return;
+      var m;
+      try { m = JSON.parse(ev.data); } catch (e) { return; }
+      handleSignal(m);
+    };
+    sock.onclose = function () {
+      if (ws !== sock) return;
+      ws = null;
+      wsOnline = false;
+      refreshOnline();
+      wsRetryTimer = setTimeout(initWs, 1500);
+    };
+    sock.onerror = function () { try { sock.close(); } catch (e) {} };
+  }
+
+  function initMqtt() {
+    if (!/^[0-9a-f]{8}$/.test(code)) {
+      setStatus('Нет кода комнаты — закрой окно и введи код заново', 'err');
+      return;
+    }
+    SIGNAL_BROKERS.forEach(function (url, i) {
+      var c = new MqttLite({
+        brokers: [url],
+        clientId: 'sbg-' + code + '-' + i + '-' + Math.random().toString(16).slice(2, 8),
+        onStatus: function (kind) {
+          if (kind === 'online') onlineClients.add(c);
+          else onlineClients.delete(c);
+          if (kind === 'online') {
+            refreshOnline();
+            if (!wsOnline) publish({ type: 'hello', sid: sessionId, name: guestName });
+          } else {
+            refreshOnline();
+          }
+        },
+        onMessage: function (topic, text) {
+          if (topic !== topicToGuest) return;
+          var m;
+          try { m = JSON.parse(text); } catch (e) { return; }
+          handleSignal(m);
+        }
+      });
+      c.subscribe(topicToGuest);
+      c.start();
+      clients.push(c);
+    });
+
+    setInterval(function () {
+      if (isSignalOnline() && !hostBlocked) publish({ type: 'hello', sid: sessionId, name: guestName });
+    }, 2500);
+  }
+
+  function initSignal() {
+    initWs();
+    initMqtt();
+  }
+
+  function handleSignal(m) {
+    if (!m || typeof m !== 'object') return;
+    if (m.from === 'g') return;
+    if (m.id) {
+      if (seenIds.has(m.id)) return;
+      seenIds.add(m.id);
+      if (seenIds.size > 400) {
+        var first = seenIds.values().next().value;
+        seenIds.delete(first);
+      }
+    }
+    if (m.to && m.to !== sessionId && m.to !== 'legacy') return;
+
+    if (m.type === 'offer' && m.sdp) {
+      if (hostBlocked) return;
+      if (m.ch === 'audio') handleAudioOffer(m.sdp);
+      else handleOffer(m.sdp);
+    } else if (m.type === 'ice' && m.candidate) {
+      if (m.ch === 'audio') {
+        if (audioPc && audioRemoteSet) audioPc.addIceCandidate(m.candidate).catch(function () {});
+        else pendingAudioIce.push(m.candidate);
+      } else if (pc && remoteSet) {
+        pc.addIceCandidate(m.candidate).catch(function () {});
+      } else {
+        pendingIce.push(m.candidate);
+      }
+    } else if (m.type === 'invite') {
+      hostBlocked = false;
+      if (!pc) setStatus('Хозяин начинает показ…', 'wait');
+      publish({ type: 'hello', sid: sessionId, name: guestName });
+    } else if (m.type === 'stop') {
+      closePeer();
+      setStatus('Хозяин остановил показ', 'wait');
+    } else if (m.type === 'kick') {
+      hostBlocked = true;
+      closePeer();
+      setStatus('Хозяин отключил тебя', 'err');
+    } else if (m.type === 'full') {
+      hostBlocked = true;
+      closePeer();
+      setStatus('В комнате уже максимум гостей', 'err');
+    } else if (m.type === 'info') {
+      if (m.text) showToast(String(m.text).slice(0, 140));
+    }
+  }
+
+  function handleOffer(sdp) {
+    closePeer();
+    setStatus('Подключаюсь…', 'wait');
+
+    var localPc = new RTCPeerConnection(pcConfig());
+    pc = localPc;
+    pcCreatedAt = Date.now();
+
+    localPc.ontrack = function (ev) {
+      try { if (ev.receiver) ev.receiver.jitterBufferTarget = 40; } catch (e) {}
+      try { if (ev.receiver) ev.receiver.playoutDelayHint = 0.04; } catch (e) {}
+      var st = ev.streams && ev.streams[0];
+      if (st) {
+        video.srcObject = st;
+        var p = video.play();
+        if (p && p.catch) p.catch(function () {});
+      }
+    };
+    localPc.ondatachannel = function (ev) {
+      var ch = ev.channel;
+      if (ch.label === 'audio') { setupAudioChannel(ch); return; }
+      dc = ch;
+      dc.onopen = function () {
+        if (pc !== localPc) return;
+        connected = true;
+        if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
+        hideOverlay();
+        updateAnnotTools();
+        setTimeout(reportDisplayHz, 300);
+      };
+      dc.onclose = function () {
+        if (dc !== ch) return;
+        connected = false;
+        updateAnnotTools();
+      };
+      dc.onmessage = function (ev) {
+        var msg;
+        try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'control') {
+          controlAllowed = Boolean(msg.allowed);
+          if (!controlAllowed) {
+            if (textEntry.classList.contains('visible')) closeTextEntry();
+            if (mode !== 'control') setMode('control');
+          }
+          updateAnnotTools();
+          if (connected) hideOverlay();
+          else setBadge(controlAllowed ? 'Подключено' : 'Подключено · управление выключено', 'on');
+        } else if (msg.type === 'ink' && msg.op) {
+          applyRelayedInk(msg.op);
+        } else if (msg.type === 'cursors' && Array.isArray(msg.list)) {
+          updateRemoteCursors(msg.list);
+        } else if (msg.type === 'info' && msg.text) {
+          showToast(String(msg.text).slice(0, 140));
+        }
+      };
+    };
+    var answerPublished = false;
+    var localPendingIce = [];
+    localPc.onicecandidate = function (ev) {
+      if (ev.candidate && pc === localPc) {
+        if (answerPublished) publish({ type: 'ice', sid: sessionId, candidate: ev.candidate });
+        else localPendingIce.push(ev.candidate);
+      }
+    };
+    localPc.onconnectionstatechange = function () {
+      if (pc !== localPc) return;
+      var st = localPc.connectionState;
+      if (st === 'connected') {
+        if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
+        if (connected) hideOverlay();
+      } else if (st === 'failed') {
+        scheduleReconnect('Связь потеряна — переподключаюсь…');
+      } else if (st === 'disconnected') {
+        setStatus('Связь потеряна — переподключаюсь…', 'err');
+        if (disconnectTimer) clearTimeout(disconnectTimer);
+        disconnectTimer = setTimeout(function () {
+          if (pc === localPc) scheduleReconnect('Связь потеряна — переподключаюсь…');
+        }, 5000);
+      }
+    };
+
+    localPc.setRemoteDescription(sdp).then(function () {
+      remoteSet = true;
+      var queued = pendingIce.splice(0);
+      var chain = Promise.resolve();
+      queued.forEach(function (c) {
+        chain = chain.then(function () {
+          return localPc.addIceCandidate(c).catch(function () {});
+        });
+      });
+      return chain;
+    }).then(function () {
+      return localPc.createAnswer();
+    }).then(function (answer) {
+      if (answer && answer.sdp) {
+        answer.sdp = answer.sdp.split(/\r?\n/).map(function (line) {
+          if (line.indexOf('a=fmtp:') !== 0) return line;
+          var isH264High = /profile-level-id=64[0-9a-f]{4}/i.test(line);
+          var isH265Main = /profile-id=1(?:;|$)/i.test(line);
+          if (!isH264High && !isH265Main) return line;
+          if (/x-google-start-bitrate/i.test(line)) return line;
+          return line + ';x-google-start-bitrate=8000;x-google-max-bitrate=300000;x-google-min-bitrate=2000';
+        }).join('\r\n');
+      }
+      return localPc.setLocalDescription(answer).then(function () {
+        if (pc !== localPc) return;
+        publish({
+          type: 'answer',
+          sid: sessionId,
+          sdp: { type: localPc.localDescription.type, sdp: localPc.localDescription.sdp }
+        });
+        answerPublished = true;
+        for (var i = 0; i < localPendingIce.length; i++) {
+          publish({ type: 'ice', sid: sessionId, candidate: localPendingIce[i] });
+        }
+        localPendingIce = [];
+      });
+    }).catch(function (err) {
+      console.error('offer:', err);
+      scheduleReconnect('Не удалось соединиться, переподключаюсь…');
+    });
+  }
+
+  // Звук: сырой PCM в формате устройства хоста (родная частота, все каналы)
+  // по DataChannel 'audio'. Заголовок 16 байт: f64 sentAt, u16 rate, u8 channels,
+  // u8 версия, u32 frames; дальше Int16 interleaved. Без NetEq-буфера (~60 мс):
+  // чанки по ~10 мс играем через WebAudio с небольшим запасом планировщика.
+  function ensureAudioCtx(rate, channels) {
+    if (audioCtx) return audioCtx;
+    try {
+      var Ctor = window.AudioContext || window.webkitAudioContext;
+      var opts = { latencyHint: 'interactive' };
+      if (rate >= 8000 && rate <= 192000) opts.sampleRate = rate;
+      audioCtx = new Ctor(opts);
+      audioGain = audioCtx.createGain();
+      audioGain.gain.value = soundMuted ? 0 : 1;
+      try {
+        var devCh = audioCtx.destination.maxChannelCount || channels || 2;
+        audioGain.channelCount = Math.min(Math.max(1, channels || 2), Math.max(1, Math.min(8, devCh)));
+        audioGain.channelCountMode = 'explicit';
+        audioGain.channelInterpretation = 'speakers';
+      } catch (e) {}
+      audioGain.connect(audioCtx.destination);
+    } catch (e) {
+      audioCtx = null;
+      audioGain = null;
+      return null;
+    }
+    return audioCtx;
+  }
+
+  function playPcmChunk(buf) {
+    if (!buf || buf.byteLength < 16) return;
+    var dv = new DataView(buf);
+    var sentAt = dv.getFloat64(0, true);
+    if (Date.now() - sentAt > 500) { audioStats.dropped++; return; }
+    var rate = dv.getUint16(8, true);
+    var channels = dv.getUint8(10);
+    var frames = dv.getUint32(12, true);
+    if (channels < 1 || channels > 8 || frames < 1 || frames > 48000 || rate < 8000 || rate > 192000) return;
+    if (buf.byteLength !== 16 + frames * channels * 2) return;
+    var ctx = ensureAudioCtx(rate, channels);
+    if (!ctx || !audioGain) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(function () {});
+    var pcm = new Int16Array(buf, 16, frames * channels);
+    var ab = ctx.createBuffer(channels, frames, rate);
+    var sumSq = 0;
+    for (var c = 0; c < channels; c++) {
+      var dst = ab.getChannelData(c);
+      for (var i = 0; i < frames; i++) {
+        var v = pcm[i * channels + c] / 32768;
+        dst[i] = v;
+        sumSq += v * v;
+      }
+    }
+    audioStats.lastRms = Math.round(Math.sqrt(sumSq / (frames * channels)) * 32768);
+    var src = ctx.createBufferSource();
+    src.buffer = ab;
+    src.connect(audioGain);
+    var now = ctx.currentTime;
+    var guide = audioNextTime;
+    if (guide < now + 0.004) {
+      if (audioStats.packets > 0) {
+        // Буфер опустел из-за сетевого джиттера — чуть увеличиваем запас, чтобы не щёлкало.
+        if (audioLead < AUDIO_LEAD_MAX) {
+          audioLead = Math.min(AUDIO_LEAD_MAX, audioLead + 0.010);
+          audioStats.audioLeadMs = +(audioLead * 1000).toFixed(1);
+        }
+        audioStats.underruns++;
+        audioStats.streak = 0;
+      }
+      guide = now + audioLead;
+    } else if (guide > now + audioLead + AUDIO_LEAD_EXTRA) {
+      // Всплеск/залипший хвост: пропускаем чанк, иначе задержка звука начнёт копиться.
+      audioStats.dropped++;
+      audioStats.streak = 0;
+      return;
+    }
+    var startAt = guide;
+    src.start(startAt);
+    audioNextTime = startAt + frames / rate;
+    // Всё стабильно — потихоньку возвращаем запас к минимуму, чтобы звук не отставал.
+    audioStats.streak = (audioStats.streak || 0) + 1;
+    if (audioStats.streak >= 100 && audioLead > AUDIO_LEAD_MIN + 1e-9) {
+      audioLead = Math.max(AUDIO_LEAD_MIN, audioLead - 0.002);
+      audioStats.audioLeadMs = +(audioLead * 1000).toFixed(1);
+      audioStats.streak = 0;
+    }
+    var outLat = 0;
+    try { outLat = (ctx.outputLatency || 0) + (ctx.baseLatency || 0); } catch (e) {}
+    audioStats.packets++;
+    audioStats.channels = channels;
+    audioStats.sampleRate = rate;
+    audioStats.leadMs = +((startAt - now) * 1000).toFixed(1);
+    audioStats.lastArrivalMs = +(Date.now() - sentAt).toFixed(1);
+    audioStats.latencyMs = +((Date.now() - sentAt) + Math.max(0, startAt - now) * 1000 + outLat * 1000).toFixed(1);
+    audioStats.latencySum += audioStats.latencyMs;
+    audioStats.latencyAvgMs = +(audioStats.latencySum / audioStats.packets).toFixed(1);
+    audioStats.outLatencyMs = +(outLat * 1000).toFixed(1);
+  }
+
+  function setupAudioChannel(adc) {
+    audioDc = adc;
+    adc.binaryType = 'arraybuffer';
+    audioLead = AUDIO_LEAD_MIN;
+    audioNextTime = 0;
+    audioStats = { packets: 0, underruns: 0, dropped: 0, streak: 0, lastArrivalMs: 0, latencyMs: 0, latencyAvgMs: 0, outLatencyMs: 0, latencySum: 0, lastRms: 0, leadMs: 0, audioLeadMs: 12, channels: 0, sampleRate: 0 };
+    adc.onmessage = function (ev) {
+      if (audioDc !== adc) return;
+      playPcmChunk(ev.data);
+    };
+    adc.onclose = function () {
+      if (audioDc === adc) audioDc = null;
+    };
+  }
+
+  // Второе соединение — только звук (устаревший путь, оставлен на случай отката).
+  function handleAudioOffer(sdp) {
+    if (audioPc) { try { audioPc.close(); } catch (e) {} }
+    audioPc = null;
+    audioRemoteSet = false;
+    pendingAudioIce = [];
+    var apc = new RTCPeerConnection(pcConfig());
+    audioPc = apc;
+    audioPcCreatedAt = Date.now();
+    apc.ontrack = function (ev) {
+      try { if (ev.receiver) ev.receiver.jitterBufferTarget = 40; } catch (e) {}
+      try { if (ev.receiver) ev.receiver.playoutDelayHint = 0.04; } catch (e) {}
+      var st = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+      audio.srcObject = st;
+      audio.muted = soundMuted;
+      var p = audio.play();
+      if (p && p.catch) p.catch(function () {});
+    };
+    var aAnswerPublished = false;
+    var aPending = [];
+    apc.onicecandidate = function (ev) {
+      if (ev.candidate && audioPc === apc) {
+        if (aAnswerPublished) publish({ type: 'ice', ch: 'audio', candidate: ev.candidate });
+        else aPending.push(ev.candidate);
+      }
+    };
+    apc.onconnectionstatechange = function () {
+      if (audioPc !== apc) return;
+      if (apc.connectionState === 'failed') {
+        if (pc) dropPeer('Связь потеряна — переподключаюсь…');
+        else setStatus('Связь потеряна — переподключаюсь…', 'err');
+      }
+    };
+    apc.setRemoteDescription(sdp).then(function () {
+      audioRemoteSet = true;
+      var queued = pendingAudioIce.splice(0);
+      var chain = Promise.resolve();
+      queued.forEach(function (c) {
+        chain = chain.then(function () {
+          return apc.addIceCandidate(c).catch(function () {});
+        });
+      });
+      return chain;
+    }).then(function () {
+      return apc.createAnswer();
+    }).then(function (answer) {
+      // 10-мс пакеты Opus: меньше буфер NetEq и меньше задержка звука.
+      if (answer && answer.sdp && !/^a=ptime:/m.test(answer.sdp)) {
+        answer.sdp = answer.sdp.replace(/(m=audio[^\r\n]*\r\n)/, '$1a=ptime:10\r\n');
+      }
+      return apc.setLocalDescription(answer).then(function () {
+        if (audioPc !== apc) return;
+        publish({
+          type: 'answer',
+          ch: 'audio',
+          sdp: { type: apc.localDescription.type, sdp: apc.localDescription.sdp }
+        });
+        aAnswerPublished = true;
+        for (var i = 0; i < aPending.length; i++) {
+          publish({ type: 'ice', ch: 'audio', candidate: aPending[i] });
+        }
+        aPending = [];
+      });
+    }).catch(function (err) {
+      console.error('audio offer:', err);
+    });
+  }
+
+  // проверка живости связи
+  setInterval(function () {
+    if (!pc) return;
+    var st = pc.connectionState;
+    if ((st === 'new' || st === 'connecting') && Date.now() - pcCreatedAt > 12000) {
+      dropPeer('Связь потеряна — переподключаюсь…');
+      return;
+    }
+    if (audioPc && (audioPc.connectionState === 'new' || audioPc.connectionState === 'connecting') &&
+        Date.now() - audioPcCreatedAt > 12000) {
+      dropPeer('Связь потеряна — переподключаюсь…');
+    }
+  }, 1000);
+
+  // --- мышь ---
+  function hasVideo() {
+    return video.videoWidth > 0 && video.videoHeight > 0;
+  }
+
+  function toNorm(e) {
+    var r = video.getBoundingClientRect();
+    var vw = video.videoWidth || 16;
+    var vh = video.videoHeight || 9;
+    var scale = Math.min(r.width / vw, r.height / vh);
+    var dw = vw * scale;
+    var dh = vh * scale;
+    var ox = r.left + (r.width - dw) / 2;
+    var oy = r.top + (r.height - dh) / 2;
+    var x = (e.clientX - ox) / dw;
+    var y = (e.clientY - oy) / dh;
+    var inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
+    x = Math.min(1, Math.max(0, x));
+    y = Math.min(1, Math.max(0, y));
+    return { x: x, y: y, inside: inside };
+  }
+
+  function buttonOf(e) {
+    return e.button === 1 ? 1 : e.button === 2 ? 2 : 0;
+  }
+
+  // --- аннотации: рисунок, метка, текст и курсоры ---
+  function clamp01(v) {
+    var n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return n < 0 ? 0 : n > 1 ? 1 : n;
+  }
+
+  function newInkId() {
+    return 'gi-' + Date.now().toString(36) + '-' + (++inkIdSeq);
+  }
+
+  function sidColor(sid) {
+    var palette = ['#ffd23f', '#5eead4', '#f9a8d4', '#93c5fd', '#fdba74'];
+    var h = 0;
+    String(sid || '').split('').forEach(function (ch) { h = (h * 31 + ch.charCodeAt(0)) % 997; });
+    return palette[h % palette.length];
+  }
+
+  function videoRectInfo() {
+    var r = video.getBoundingClientRect();
+    var vw = video.videoWidth || 16;
+    var vh = video.videoHeight || 9;
+    var scale = Math.min(r.width / vw, r.height / vh);
+    var dw = vw * scale;
+    var dh = vh * scale;
+    return {
+      ox: r.left + (r.width - dw) / 2,
+      oy: r.top + (r.height - dh) / 2,
+      dw: dw, dh: dh
+    };
+  }
+
+  function resizeInk() {
+    var dpr = window.devicePixelRatio || 1;
+    var w = stage.clientWidth || window.innerWidth || 1;
+    var h = stage.clientHeight || window.innerHeight || 1;
+    ink.width = Math.round(w * dpr);
+    ink.height = Math.round(h * dpr);
+    ink.style.width = w + 'px';
+    ink.style.height = h + 'px';
+    inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    cursorsCanvas.width = Math.round(w * dpr);
+    cursorsCanvas.height = Math.round(h * dpr);
+    cursorsCanvas.style.width = w + 'px';
+    cursorsCanvas.style.height = h + 'px';
+    cursorsCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawInk(performance.now());
+    if (!cursorRaf) drawCursors(performance.now());
+  }
+
+  function drawLabel(text, color, x, y, ctx) {
+    if (!text) return;
+    var H = stage.clientHeight || window.innerHeight || 720;
+    var size = Math.max(11, Math.round(H * 0.018));
+    ctx.save();
+    ctx.font = '600 ' + size + 'px "Segoe UI", system-ui, sans-serif';
+    var tw = ctx.measureText(text).width;
+    var bx = Math.max(2, Math.min((stage.clientWidth || window.innerWidth) - tw - 14, x));
+    var by = Math.max(2, y - size - 8);
+    ctx.fillStyle = 'rgba(11,12,14,.78)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(bx, by, tw + 12, size + 6, 4);
+    else ctx.rect(bx, by, tw + 12, size + 6);
+    ctx.fill();
+    ctx.fillStyle = color || '#ffd23f';
+    ctx.textBaseline = 'top';
+    ctx.fillText(text, bx + 6, by + 3);
+    ctx.restore();
+  }
+
+  function drawInk(now) {
+    now = now || performance.now();
+    var W = stage.clientWidth || window.innerWidth || 1;
+    var H = stage.clientHeight || window.innerHeight || 1;
+    inkCtx.clearRect(0, 0, W, H);
+    inkCtx.lineCap = 'round';
+    inkCtx.lineJoin = 'round';
+
+    var strokesChanged = false;
+    var keepStrokes = [];
+    for (var si = 0; si < inkStrokes.length; si++) {
+      if (now - inkStrokes[si].t0 < STROKE_MS) keepStrokes.push(inkStrokes[si]);
+      else strokesChanged = true;
+    }
+    if (strokesChanged) {
+      inkStrokes = keepStrokes;
+      updateAnnotTools();
+    }
+    var pingChanged = false;
+    var keepPings = [];
+    for (var pi = 0; pi < inkPings.length; pi++) {
+      if (now - inkPings[pi].t0 < PING_MS) keepPings.push(inkPings[pi]);
+      else pingChanged = true;
+    }
+    if (pingChanged) inkPings = keepPings;
+    var textChanged = false;
+    var keepTexts = [];
+    for (var ti = 0; ti < inkTexts.length; ti++) {
+      if (now - inkTexts[ti].t0 < TEXT_MS) keepTexts.push(inkTexts[ti]);
+      else textChanged = true;
+    }
+    if (textChanged) { inkTexts = keepTexts; updateAnnotTools(); }
+
+    if (hasVideo()) {
+      var g = videoRectInfo();
+      for (var i = 0; i < inkStrokes.length; i++) {
+        var s = inkStrokes[i];
+        if (!s.pts.length) continue;
+        var left = STROKE_MS - (now - s.t0);
+        var sAlpha = left >= STROKE_FADE_MS ? 1 : Math.max(0, left / STROKE_FADE_MS);
+        if (sAlpha <= 0) continue;
+        var lw = Math.max(2, s.w * g.dh);
+        var x0 = g.ox + s.pts[0][0] * g.dw;
+        var y0 = g.oy + s.pts[0][1] * g.dh;
+        inkCtx.save();
+        inkCtx.globalAlpha = sAlpha;
+        if (s.pts.length === 1) {
+          inkCtx.beginPath();
+          inkCtx.arc(x0, y0, lw / 2, 0, Math.PI * 2);
+          inkCtx.fillStyle = s.c;
+          inkCtx.fill();
+          inkCtx.lineWidth = 2;
+          inkCtx.strokeStyle = 'rgba(11,12,14,.8)';
+          inkCtx.stroke();
+        } else {
+          inkCtx.beginPath();
+          inkCtx.moveTo(x0, y0);
+          for (var j = 1; j < s.pts.length; j++) {
+            inkCtx.lineTo(g.ox + s.pts[j][0] * g.dw, g.oy + s.pts[j][1] * g.dh);
+          }
+          inkCtx.strokeStyle = 'rgba(11,12,14,.8)';
+          inkCtx.lineWidth = lw + 3;
+          inkCtx.stroke();
+          inkCtx.strokeStyle = s.c;
+          inkCtx.lineWidth = lw;
+          inkCtx.stroke();
+        }
+        inkCtx.restore();
+        drawLabel(s.author || guestName, s.authorColor || s.c, x0 + 8, y0 + 2, inkCtx);
+      }
+
+      for (var k = 0; k < inkTexts.length; k++) {
+        var t = inkTexts[k];
+        var tLeft = TEXT_MS - (now - t.t0);
+        var tAlpha = tLeft >= TEXT_FADE_MS ? 1 : Math.max(0, tLeft / TEXT_FADE_MS);
+        if (tAlpha <= 0) continue;
+        var px = Math.max(12, (t.size || 0.034) * H);
+        inkCtx.save();
+        inkCtx.globalAlpha = tAlpha;
+        inkCtx.font = '600 ' + Math.round(px) + 'px "Segoe UI", system-ui, sans-serif';
+        var words = String(t.text || '').split(/\s+/);
+        var lines = [];
+        var line = '';
+        var maxW = W * 0.55;
+        for (var wi = 0; wi < words.length; wi++) {
+          var testLine = line ? line + ' ' + words[wi] : words[wi];
+          if (inkCtx.measureText(testLine).width > maxW && line) {
+            lines.push(line);
+            line = words[wi];
+          } else line = testLine;
+        }
+        if (line) lines.push(line);
+        lines = lines.slice(0, 8);
+        var lineH = Math.round(px * 1.25);
+        var boxW = 0;
+        lines.forEach(function (ln) { boxW = Math.max(boxW, inkCtx.measureText(ln).width); });
+        var pad = Math.round(px * 0.32);
+        var tx = g.ox + t.x * g.dw;
+        var ty = g.oy + t.y * g.dh;
+        var bx = Math.max(6, Math.min(W - boxW - pad * 2 - 6, tx - pad));
+        var by = Math.max(26, Math.min(H - lineH * lines.length - pad * 2 - 6, ty - pad));
+        inkCtx.fillStyle = 'rgba(11,12,14,.86)';
+        inkCtx.beginPath();
+        if (inkCtx.roundRect) inkCtx.roundRect(bx, by, boxW + pad * 2, lineH * lines.length + pad * 2, 8);
+        else inkCtx.rect(bx, by, boxW + pad * 2, lineH * lines.length + pad * 2);
+        inkCtx.fill();
+        inkCtx.strokeStyle = t.c || '#ffd23f';
+        inkCtx.lineWidth = 2;
+        inkCtx.stroke();
+        inkCtx.fillStyle = '#f4f6fa';
+        inkCtx.textBaseline = 'top';
+        lines.forEach(function (ln, li) {
+          inkCtx.fillText(ln, bx + pad, by + pad + li * lineH);
+        });
+        inkCtx.restore();
+        drawLabel(t.author || guestName, t.authorColor || t.c, bx, by, inkCtx);
+      }
+
+      for (var p = 0; p < inkPings.length; p++) {
+        var pg = inkPings[p];
+        var pt = Math.min(1, (now - pg.t0) / PING_MS);
+        var pxp = g.ox + pg.x * g.dw;
+        var pyp = g.oy + pg.y * g.dh;
+        var rad = Math.max(14, g.dh * 0.032) * (1 + 0.85 * pt);
+        var alpha = pt < 0.62 ? 1 : Math.max(0, 1 - (pt - 0.62) / 0.38);
+        inkCtx.save();
+        inkCtx.globalAlpha = alpha;
+        inkCtx.beginPath();
+        inkCtx.arc(pxp, pyp, rad, 0, Math.PI * 2);
+        inkCtx.lineWidth = 7;
+        inkCtx.strokeStyle = 'rgba(11,12,14,.75)';
+        inkCtx.stroke();
+        inkCtx.lineWidth = 4;
+        inkCtx.strokeStyle = pg.c || '#ffd23f';
+        inkCtx.stroke();
+        inkCtx.beginPath();
+        inkCtx.arc(pxp, pyp, Math.max(4, g.dh * 0.009), 0, Math.PI * 2);
+        inkCtx.fillStyle = pg.c || '#ffd23f';
+        inkCtx.fill();
+        inkCtx.lineWidth = 2;
+        inkCtx.strokeStyle = 'rgba(11,12,14,.85)';
+        inkCtx.stroke();
+        inkCtx.restore();
+        drawLabel(pg.author || guestName, pg.authorColor || pg.c, pxp + rad * 0.7, pyp - rad * 0.35, inkCtx);
+      }
+    }
+
+    if (inkPings.length || inkStrokes.length || inkTexts.length) {
+      if (!inkRaf) inkRaf = requestAnimationFrame(drawInkFrame);
+    } else {
+      inkRaf = 0;
+    }
+  }
+
+  function drawInkFrame(now) {
+    inkRaf = 0;
+    drawInk(now);
+  }
+
+  function inkDirty() {
+    if (!inkRaf) drawInk(performance.now());
+  }
+
+  // Страховка от остановленного rAF (свёрнутое окно): чистим по TTL таймером.
+  function inkExpireIn(ms) {
+    setTimeout(function () { drawInk(performance.now()); }, ms);
+  }
+
+  function updateAnnotTools() {
+    var ok = Boolean(connected && controlAllowed);
+    penBtn.disabled = !ok;
+    pingBtn.disabled = !ok;
+    textBtn.disabled = !ok;
+    var any = inkStrokes.length || inkPings.length || inkTexts.length;
+    undoBtn.disabled = !ok || !any;
+    clearBtn.disabled = !ok || !any;
+    annotOpts.classList.toggle('visible', ok && (mode === 'draw' || mode === 'text'));
+  }
+
+  function resetAnnotations(sendClear) {
+    inkStrokes = [];
+    inkPings = [];
+    inkTexts = [];
+    inkDrawing = null;
+    if (inkTimer) { clearInterval(inkTimer); inkTimer = null; }
+    closeTextEntry();
+    if (sendClear) sendAnnotation({ k: 'clear', id: newInkId() });
+    updateAnnotTools();
+    inkDirty();
+  }
+
+  function sendAnnotation(op) {
+    op.t = 'a';
+    sendInput(op);
+  }
+
+  function flushStroke() {
+    if (!inkDrawing) return;
+    if (inkDrawing.pending.length) {
+      sendAnnotation({ k: 'move', id: inkDrawing.stroke.id, pts: inkDrawing.pending });
+      inkDrawing.pending = [];
+    }
+  }
+
+  function beginStroke(p) {
+    var id = newInkId();
+    var s = {
+      id: id, c: penColor, w: penWidth, pts: [[p.x, p.y]], t0: performance.now(),
+      author: guestName, authorColor: penColor, sid: sessionId
+    };
+    inkStrokes.push(s);
+    if (inkStrokes.length > 300) inkStrokes.shift();
+    inkDrawing = { stroke: s, pending: [], lastX: p.x, lastY: p.y };
+    sendAnnotation({ k: 'down', id: id, c: penColor, w: penWidth, x: p.x, y: p.y });
+    if (inkTimer) clearInterval(inkTimer);
+    inkTimer = setInterval(flushStroke, 35);
+    inkExpireIn(STROKE_MS + STROKE_FADE_MS + 100);
+    updateAnnotTools();
+    inkDirty();
+  }
+
+  function extendStroke(p) {
+    if (!inkDrawing) return;
+    var dx = p.x - inkDrawing.lastX;
+    var dy = p.y - inkDrawing.lastY;
+    if (dx * dx + dy * dy < 0.000004) return;
+    inkDrawing.lastX = p.x;
+    inkDrawing.lastY = p.y;
+    inkDrawing.stroke.t0 = performance.now();
+    inkDrawing.stroke.pts.push([p.x, p.y]);
+    inkDrawing.pending.push([+p.x.toFixed(4), +p.y.toFixed(4)]);
+    inkDirty();
+  }
+
+  function endStroke() {
+    if (!inkDrawing) return;
+    inkDrawing.stroke.t0 = performance.now();
+    flushStroke();
+    sendAnnotation({ k: 'up', id: inkDrawing.stroke.id });
+    if (inkTimer) { clearInterval(inkTimer); inkTimer = null; }
+    inkExpireIn(STROKE_MS + STROKE_FADE_MS + 100);
+    inkDrawing = null;
+    updateAnnotTools();
+  }
+
+  function addPing(p) {
+    var id = newInkId();
+    inkPings.push({
+      id: id, x: p.x, y: p.y, t0: performance.now(), c: penColor,
+      author: guestName, authorColor: penColor, sid: sessionId
+    });
+    sendAnnotation({ k: 'ping', id: id, x: p.x, y: p.y, c: penColor });
+    inkExpireIn(PING_MS + 150);
+    if (!inkRaf) inkRaf = requestAnimationFrame(drawInkFrame);
+    inkDirty();
+    updateAnnotTools();
+  }
+
+  function undoLast() {
+    if (!(connected && controlAllowed)) return;
+    var arrays = [inkStrokes, inkPings, inkTexts];
+    var bestArr = null, bestIdx = -1, bestT = -1;
+    for (var a = 0; a < arrays.length; a++) {
+      for (var i = arrays[a].length - 1; i >= 0; i--) {
+        if (arrays[a][i].sid !== sessionId) continue;
+        if (arrays[a][i].t0 > bestT) { bestT = arrays[a][i].t0; bestArr = arrays[a]; bestIdx = i; }
+      }
+    }
+    if (!bestArr) return;
+    var removed = bestArr.splice(bestIdx, 1)[0];
+    sendAnnotation({ k: 'undo', id: removed.id });
+    updateAnnotTools();
+    inkDirty();
+  }
+
+  function applyRelayedInk(op) {
+    if (!op || op.sid === sessionId) return;
+    var now = performance.now();
+    var author = op.name || 'Гость';
+    var authorColor = /^#[0-9a-f]{6}$/i.test(op.authorColor || '') ? op.authorColor : sidColor(op.sid);
+    var color = /^#[0-9a-f]{6}$/i.test(op.c || '') ? op.c : '#ffd23f';
+    if (op.k === 'down') {
+      var st = {
+        id: op.id, c: color, w: Math.max(0.0015, Math.min(0.04, Number(op.w) || 0.006)),
+        pts: [[clamp01(op.x), clamp01(op.y)]], t0: now,
+        author: author, authorColor: authorColor, sid: op.sid
+      };
+      inkStrokes.push(st);
+      if (inkStrokes.length > 300) inkStrokes.shift();
+      inkExpireIn(STROKE_MS + STROKE_FADE_MS + 100);
+    } else if (op.k === 'move') {
+      var s = null;
+      for (var i = 0; i < inkStrokes.length; i++) if (inkStrokes[i].id === op.id) { s = inkStrokes[i]; break; }
+      if (!s) for (var j = inkStrokes.length - 1; j >= 0; j--) if (inkStrokes[j].sid === op.sid) { s = inkStrokes[j]; break; }
+      if (s && Array.isArray(op.pts)) {
+        s.t0 = now;
+        for (var k = 0; k < op.pts.length; k++) {
+          var pt = op.pts[k];
+          if (!Array.isArray(pt) || pt.length < 2) continue;
+          s.pts.push([clamp01(pt[0]), clamp01(pt[1])]);
+        }
+      }
+    } else if (op.k === 'up') {
+      for (var u = 0; u < inkStrokes.length; u++) {
+        if (inkStrokes[u].id === op.id || (u === inkStrokes.length - 1 && inkStrokes[u].sid === op.sid)) {
+          inkStrokes[u].t0 = now;
+          inkExpireIn(STROKE_MS + STROKE_FADE_MS + 100);
+          break;
+        }
+      }
+    } else if (op.k === 'ping') {
+      inkPings.push({
+        id: op.id, x: clamp01(op.x), y: clamp01(op.y), t0: now, c: color,
+        author: author, authorColor: authorColor, sid: op.sid
+      });
+      inkExpireIn(PING_MS + 150);
+    } else if (op.k === 'text') {
+      var text = String(op.text || '').trim().slice(0, 240);
+      if (text) {
+        inkTexts.push({
+          id: op.id, x: clamp01(op.x), y: clamp01(op.y), text: text, t0: now,
+          c: color, size: Math.max(0.02, Math.min(0.08, Number(op.size) || 0.034)),
+          author: author, authorColor: authorColor, sid: op.sid
+        });
+        inkExpireIn(TEXT_MS + TEXT_FADE_MS + 100);
+      }
+    } else if (op.k === 'undo') {
+      var arrays = [inkStrokes, inkPings, inkTexts];
+      var done = false;
+      if (op.id) {
+        for (var ai = 0; ai < arrays.length && !done; ai++) {
+          for (var ii = 0; ii < arrays[ai].length; ii++) {
+            if (arrays[ai][ii].id === op.id) { arrays[ai].splice(ii, 1); done = true; break; }
+          }
+        }
+      }
+      if (!done) {
+        var bArr = null, bIdx = -1, bT = -1;
+        for (var aj = 0; aj < arrays.length; aj++) {
+          for (var jj = arrays[aj].length - 1; jj >= 0; jj--) {
+            if (arrays[aj][jj].sid !== op.sid) continue;
+            if (arrays[aj][jj].t0 > bT) { bT = arrays[aj][jj].t0; bArr = arrays[aj]; bIdx = jj; }
+          }
+        }
+        if (bArr) bArr.splice(bIdx, 1);
+      }
+    } else if (op.k === 'clear') {
+      resetAnnotations(false);
+      return;
+    }
+    updateAnnotTools();
+    inkDirty();
+  }
+
+  function closeTextEntry() {
+    textEntry.classList.remove('visible');
+    pendingTextPos = null;
+    textInput.value = '';
+  }
+
+  function openTextEntry(p, clientX, clientY) {
+    pendingTextPos = p;
+    textInput.value = '';
+    var W = window.innerWidth || 1;
+    var H = window.innerHeight || 1;
+    textEntry.style.left = Math.max(8, Math.min(W - 320, (clientX || W / 2) - 20)) + 'px';
+    textEntry.style.top = Math.max(8, Math.min(H - 60, (clientY || H / 2) + 10)) + 'px';
+    textEntry.classList.add('visible');
+    setTimeout(function () { textInput.focus(); }, 0);
+  }
+
+  function submitTextEntry() {
+    if (!pendingTextPos) { closeTextEntry(); return; }
+    var text = textInput.value.trim().slice(0, 240);
+    if (text && connected && controlAllowed) {
+      var id = newInkId();
+      var t = {
+        id: id, x: pendingTextPos.x, y: pendingTextPos.y, text: text,
+        c: penColor, size: textSize, t0: performance.now(),
+        author: guestName, authorColor: penColor, sid: sessionId
+      };
+      inkTexts.push(t);
+      if (inkTexts.length > 50) inkTexts.shift();
+      sendAnnotation({ k: 'text', id: id, x: t.x, y: t.y, text: text, c: penColor, size: textSize });
+      inkExpireIn(TEXT_MS + TEXT_FADE_MS + 100);
+    }
+    closeTextEntry();
+    setMode('control');
+    updateAnnotTools();
+    inkDirty();
+  }
+
+  // --- курсоры участников с именами ---
+  function updateRemoteCursors(list) {
+    var now = performance.now();
+    var next = {};
+    for (var i = 0; i < list.length; i++) {
+      var c = list[i];
+      if (!c || !c.sid || c.sid === sessionId) continue;
+      next[c.sid] = {
+        name: String(c.name || 'Гость').slice(0, 32),
+        color: /^#[0-9a-f]{6}$/i.test(c.color || '') ? c.color : '#93c5fd',
+        x: clamp01(c.x), y: clamp01(c.y), at: now
+      };
+    }
+    remoteCursors = next;
+    if (!cursorRaf) cursorRaf = requestAnimationFrame(drawCursors);
+  }
+
+  function drawCursors(now) {
+    now = now || performance.now();
+    var W = stage.clientWidth || window.innerWidth || 1;
+    var H = stage.clientHeight || window.innerHeight || 1;
+    cursorsCtx.clearRect(0, 0, W, H);
+    var any = false;
+    var g = hasVideo() ? videoRectInfo() : null;
+    var keys = Object.keys(remoteCursors);
+    for (var i = 0; i < keys.length; i++) {
+      var c = remoteCursors[keys[i]];
+      if (now - c.at > 2500) { delete remoteCursors[keys[i]]; continue; }
+      any = true;
+      if (!g) continue;
+      var x = g.ox + c.x * g.dw;
+      var y = g.oy + c.y * g.dh;
+      var size = Math.max(12, Math.round(g.dh * 0.02));
+      cursorsCtx.save();
+      cursorsCtx.fillStyle = c.color;
+      cursorsCtx.strokeStyle = 'rgba(11,12,14,.85)';
+      cursorsCtx.lineWidth = 2;
+      cursorsCtx.beginPath();
+      cursorsCtx.moveTo(x, y);
+      cursorsCtx.lineTo(x + size * 0.55, y + size * 1.5);
+      cursorsCtx.lineTo(x + size * 0.9, y + size * 0.95);
+      cursorsCtx.lineTo(x + size * 1.55, y + size * 0.72);
+      cursorsCtx.closePath();
+      cursorsCtx.fill();
+      cursorsCtx.stroke();
+      cursorsCtx.restore();
+      drawLabel(c.name, c.color, x + size * 1.2, y + size * 1.5, cursorsCtx);
+    }
+    if (any) cursorRaf = requestAnimationFrame(drawCursors);
+    else cursorRaf = 0;
+  }
+
+  function sendCursor(p) {
+    if (!connected || !controlAllowed) return;
+    var now = performance.now();
+    if (now - lastCursorSent < 33) return;
+    lastCursorSent = now;
+    sendInput({ t: 'cur', x: +p.x.toFixed(4), y: +p.y.toFixed(4) });
+  }
+
+  function showToast(text, ms) {
+    if (!badgeText) return;
+    var old = badgeText.textContent;
+    badgeText.textContent = text;
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(function () {
+      if (connected) badgeText.textContent = controlAllowed ? 'Подключено' : 'Подключено, управление выключено';
+      else if (old) badgeText.textContent = old;
+    }, ms || 3000);
+  }
+
+  function showWarn(text, actionLabel, onAction) {
+    warnText.textContent = text;
+    warnAction.textContent = actionLabel;
+    warnAction.onclick = onAction;
+    warnEl.classList.add('visible');
+  }
+
+  function hideWarn() {
+    warnEl.classList.remove('visible');
+    warnAction.onclick = null;
+    warnCooldownUntil = Date.now() + 30000;
+  }
+  warnDismiss.addEventListener('click', hideWarn);
+
+  // Сообщаем хосту частоту своего экрана, чтобы поток совпадал с ней (60/100/144...).
+  // Берём её из параметра hz (его передал main.js по данным ОС), а rAF — только запасной путь.
+  var displayHzFixed = (function () {
+    var m = /[?&]hz=(\d+)/.exec(location.search);
+    var v = m ? parseInt(m[1], 10) : 0;
+    return v >= 24 && v <= 360 ? v : 0;
+  })();
+  function reportDisplayHz() {
+    if (!dc || dc.readyState !== 'open') return;
+    if (displayHzFixed) {
+      sendInput({ type: 'display', hz: displayHzFixed });
+      return;
+    }
+    var frames = 0;
+    var start = 0;
+    function tick(now) {
+      if (!start) start = now;
+      frames++;
+      if (now - start < 600) { requestAnimationFrame(tick); return; }
+      var hz = frames / ((now - start) / 1000);
+      if (hz < 24) return; // окно свёрнуто/скрыто — не шлём мусор
+      var common = [30, 50, 60, 75, 90, 100, 120, 144, 165, 240];
+      var best = common[0];
+      var bd = 1e9;
+      for (var i = 0; i < common.length; i++) {
+        var d = Math.abs(common[i] - hz);
+        if (d < bd) { bd = d; best = common[i]; }
+      }
+      sendInput({ type: 'display', hz: best });
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function setMode(next) {
+    if (next !== 'control' && !(connected && controlAllowed)) next = 'control';
+    if (mode === 'draw' && next !== 'draw' && inkDrawing) endStroke();
+    if (mode === 'text' && next !== 'text' && textEntry.classList.contains('visible')) closeTextEntry();
+    mode = next;
+    penBtn.classList.toggle('active', mode === 'draw');
+    pingBtn.classList.toggle('active', mode === 'ping');
+    textBtn.classList.toggle('active', mode === 'text');
+    stage.style.cursor = mode === 'draw' ? 'crosshair' : mode === 'ping' ? 'pointer' : mode === 'text' ? 'text' : '';
+    updateAnnotTools();
+  }
+
+  stage.addEventListener('pointerdown', function (e) {
+    stage.focus();
+    if (!hasVideo()) return;
+    e.preventDefault();
+    var p = toNorm(e);
+    if (!p.inside) return;
+    if (mode === 'draw') {
+      if (!(connected && controlAllowed)) return;
+      pointerDown = true;
+      try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+      beginStroke(p);
+      return;
+    }
+    if (mode === 'ping') {
+      if (!(connected && controlAllowed)) return;
+      addPing(p);
+      setMode('control');
+      return;
+    }
+    if (mode === 'text') {
+      if (!(connected && controlAllowed)) return;
+      openTextEntry(p, e.clientX, e.clientY);
+      return;
+    }
+    pointerDown = true;
+    try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+    sendInput({
+      t: 'm', type: 'mousedown', x: p.x, y: p.y,
+      button: buttonOf(e), clickCount: e.detail || 1
+    });
+  });
+
+  stage.addEventListener('pointermove', function (e) {
+    if (!hasVideo()) return;
+    if (mode === 'draw') {
+      if (!pointerDown || !inkDrawing) return;
+      extendStroke(toNorm(e));
+      return;
+    }
+    var now = performance.now();
+    if (now - lastMove < 14) return;
+    lastMove = now;
+    var p = toNorm(e);
+    if (!p.inside && !pointerDown) return;
+    if (mode === 'control') {
+      sendInput({ t: 'm', type: 'mousemove', x: p.x, y: p.y });
+      if (p.inside) sendCursor(p);
+    }
+  });
+
+  stage.addEventListener('pointerup', function (e) {
+    if (!pointerDown) return;
+    pointerDown = false;
+    try { stage.releasePointerCapture(e.pointerId); } catch (err) {}
+    if (mode === 'draw') {
+      endStroke();
+      return;
+    }
+    var p = toNorm(e);
+    sendInput({
+      t: 'm', type: 'mouseup', x: p.x, y: p.y,
+      button: buttonOf(e), clickCount: e.detail || 1
+    });
+  });
+
+  stage.addEventListener('pointercancel', function () {
+    pointerDown = false;
+    if (inkDrawing) endStroke();
+  });
+
+  stage.addEventListener('wheel', function (e) {
+    if (!hasVideo()) return;
+    e.preventDefault();
+    if (mode !== 'control') return;
+    var p = toNorm(e);
+    if (!p.inside) return;
+    sendInput({ t: 'm', type: 'wheel', x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY });
+  }, { passive: false });
+
+  stage.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  // --- клавиатура ---
+  function keyMsg(type, e) {
+    return {
+      t: 'k', type: type, key: e.key, code: e.code,
+      shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey
+    };
+  }
+
+  window.addEventListener('keydown', function (e) {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    if (textEntry.classList.contains('visible')) {
+      if (e.key === 'Escape') { closeTextEntry(); setMode('control'); }
+      return;
+    }
+    if (mode !== 'control') {
+      if (e.key === 'Escape') setMode('control');
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'Dead' || e.key === 'Process' || e.isComposing) { e.preventDefault(); return; }
+    e.preventDefault();
+    sendInput(keyMsg('keydown', e));
+  });
+
+  window.addEventListener('keyup', function (e) {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+    if (mode !== 'control') { e.preventDefault(); return; }
+    if (e.key === 'Dead' || e.key === 'Process' || e.isComposing) { e.preventDefault(); return; }
+    e.preventDefault();
+    sendInput(keyMsg('keyup', e));
+  });
+
+  // --- кнопки ---
+  penBtn.addEventListener('click', function () {
+    setMode(mode === 'draw' ? 'control' : 'draw');
+  });
+  pingBtn.addEventListener('click', function () {
+    setMode(mode === 'ping' ? 'control' : 'ping');
+  });
+  textBtn.addEventListener('click', function () {
+    setMode(mode === 'text' ? 'control' : 'text');
+  });
+  undoBtn.addEventListener('click', undoLast);
+  clearBtn.addEventListener('click', function () {
+    resetAnnotations(true);
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll('#annot-opts .swatch'), function (btn) {
+    btn.addEventListener('click', function () {
+      penColor = btn.getAttribute('data-c') || '#ffd23f';
+      Array.prototype.forEach.call(document.querySelectorAll('#annot-opts .swatch'), function (b) {
+        b.classList.toggle('active', b === btn);
+      });
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('#annot-opts .wbtn'), function (btn) {
+    btn.addEventListener('click', function () {
+      penWidth = Number(btn.getAttribute('data-w')) || 0.006;
+      Array.prototype.forEach.call(document.querySelectorAll('#annot-opts .wbtn'), function (b) {
+        b.classList.toggle('active', b === btn);
+      });
+    });
+  });
+
+  textSend.addEventListener('click', submitTextEntry);
+  textInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); submitTextEntry(); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeTextEntry(); setMode('control'); }
+    e.stopPropagation();
+  });
+  textInput.addEventListener('keyup', function (e) { e.stopPropagation(); });
+
+  muteBtn.addEventListener('click', function () {
+    soundMuted = !soundMuted;
+    audio.muted = soundMuted;
+    video.muted = soundMuted;
+    if (audioGain) audioGain.gain.value = soundMuted ? 0 : 1;
+    muteBtn.style.opacity = soundMuted ? '0.45' : '1';
+  });
+
+  fsBtn.addEventListener('click', function () {
+    if (window.sbDesktop && window.sbDesktop.toggleFullscreen) {
+      window.sbDesktop.toggleFullscreen().catch(function () {});
+      return;
+    }
+    if (document.fullscreenElement) {
+      document.exitFullscreen();
+    } else if (document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(function () {});
+    }
+  });
+
+  gsettingsBtn.addEventListener('click', function () {
+    gsettingsNote.textContent = 'Имя: ' + guestName + ' · код ' + code + ' · протокол v3';
+    gsettings.classList.remove('hidden');
+  });
+  gsettingsClose.addEventListener('click', function () { gsettings.classList.add('hidden'); });
+  gsettings.addEventListener('click', function (e) {
+    if (e.target === gsettings) gsettings.classList.add('hidden');
+  });
+  gsetOverlay.addEventListener('change', function () {
+    statsOverlay = gsetOverlay.checked;
+    document.body.classList.toggle('no-stats', !statsOverlay);
+    try { localStorage.setItem('sb_overlay', statsOverlay ? '1' : '0'); } catch (e) {}
+  });
+
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) { e.preventDefault(); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') reportDisplayHz();
+  });
+
+  function updateStats() {
+    if (statsBusy) return;
+    statsBusy = true;
+    if (!pc) {
+      statsEl.textContent = 'Ожидание потока…';
+      statsBusy = false;
+      return;
+    }
+    pc.getStats().then(function (stats) {
+      var inVideo = null, codec = null;
+      stats.forEach(function (r) {
+        if (r.type === 'inbound-rtp' && r.kind === 'video') inVideo = r;
+        if (r.type === 'codec' && /video/i.test(r.mimeType || '')) codec = r;
+      });
+      if (inVideo && inVideo.codecId) {
+        var c = stats.get(inVideo.codecId);
+        if (c) codec = c;
+      }
+      var now = performance.now();
+      var fps = inVideo && inVideo.framesPerSecond ? inVideo.framesPerSecond : 0;
+      var bytes = inVideo ? (inVideo.bytesReceived || 0) : 0;
+      var mbps = 0;
+      if (prevStats && prevStats.ts) mbps = Math.max(0, (bytes - prevStats.bytes) * 8 / ((now - prevStats.ts) / 1000) / 1e6);
+      var jb = 0;
+      if (inVideo && inVideo.jitterBufferEmittedCount) {
+        jb = (inVideo.jitterBufferDelay || 0) / inVideo.jitterBufferEmittedCount * 1000;
+      }
+      var lossPct = 0;
+      var lost = inVideo && inVideo.packetsLost ? inVideo.packetsLost : 0;
+      var recv = inVideo && inVideo.packetsReceived ? inVideo.packetsReceived : 0;
+      if (prevStats) {
+        var dLost = lost - prevStats.lost;
+        var dRecv = recv - prevStats.recv;
+        if (dLost + dRecv > 0) lossPct = Math.max(0, dLost / (dLost + dRecv) * 100);
+      }
+      prevStats = { bytes: bytes, ts: now, lost: lost, recv: recv };
+      var pres = presentedFrames;
+      presentedFrames = 0;
+      var codecName = codec && codec.mimeType ? codec.mimeType.replace('video/', '').toUpperCase() : '—';
+      var a = audioStats || {};
+      var lines = [
+        'FPS ' + fps.toFixed(0) + ', показ ' + pres,
+        'Битрейт ' + mbps.toFixed(1) + ' Мбит/с, ' + codecName,
+        'Буфер ' + jb.toFixed(0) + ' мс, потери ' + lossPct.toFixed(1) + '%',
+        'Звук ' + (a.packets ? (a.latencyAvgMs || 0).toFixed(0) + ' мс' : '—')
+          + (a.sampleRate ? ', ' + a.channels + ' кан., ' + a.sampleRate + ' Гц' : '')
+          + (a.underruns ? ', провалы ' + a.underruns : '')
+      ];
+      statsEl.textContent = lines.join('\n');
+      lastVideoStat = { fps: fps, pres: pres, mbps: mbps, jb: jb, loss: lossPct, codec: codecName };
+      if (connected && (lossPct > 3 || a.latencyAvgMs > 1500 || jb > 500)) lossStreak++;
+      else lossStreak = 0;
+      if (connected && lossStreak >= 2 && Date.now() > warnCooldownUntil) {
+        var why = lossPct > 3
+          ? 'потери ' + lossPct.toFixed(1) + '%'
+          : (a.latencyAvgMs > 1500
+            ? 'звук отстаёт на ' + (a.latencyAvgMs / 1000).toFixed(1) + ' с'
+            : 'буфер видео ' + jb.toFixed(0) + ' мс');
+        showWarn('Канал не тянет: ' + why + '. Снизить качество себе?', 'Снизить', function () {
+          sendInput({ type: 'lower' });
+          hideWarn();
+          showToast('Запрос на снижение качества отправлен хосту');
+        });
+      }
+    }).catch(function () {}).then(function () { statsBusy = false; });
+  }
+
+  resizeInk();
+  updateAnnotTools();
+  statsOverlay = true;
+  try { statsOverlay = localStorage.getItem('sb_overlay') !== '0'; } catch (e) {}
+  gsetOverlay.checked = statsOverlay;
+  document.body.classList.toggle('no-stats', !statsOverlay);
+  setInterval(updateStats, 1000);
+  initSignal();
+
+  if (video.requestVideoFrameCallback) {
+    var onFrame = function () {
+      presentedFrames++;
+      video.requestVideoFrameCallback(onFrame);
+    };
+    video.requestVideoFrameCallback(onFrame);
+  }
+
+  window.addEventListener('beforeunload', function () {
+    try { publish({ type: 'bye', sid: sessionId }); } catch (e) {}
+  });
+
+  // отладочный доступ для автотестов
+  window.__sb = {
+    get pc() { return pc; },
+    get audioPc() { return audioPc; },
+    get audio() { return audio; },
+    get audioCtx() { return audioCtx; },
+    get audioDc() { return audioDc; },
+    get audioStats() { return audioStats; },
+    get audioGain() { return audioGain; },
+    get dc() { return dc; },
+    get connected() { return connected; },
+    get controlAllowed() { return controlAllowed; },
+    get video() { return video; },
+    get signalOnline() { return isSignalOnline(); },
+    get wsOnline() { return wsOnline; },
+    get name() { return guestName; },
+    get sid() { return sessionId; },
+    get mode() { return mode; },
+    get strokes() { return inkStrokes; },
+    get pings() { return inkPings; },
+    get texts() { return inkTexts; },
+    get statsText() { return statsEl.textContent; },
+    get videoStat() { return lastVideoStat; },
+    get warnVisible() { return warnEl.classList.contains('visible'); },
+    get remoteCursors() { return remoteCursors; },
+    setMode,
+    resetAnnotations,
+    undoLast,
+  };
+})();
+</script>
+</body>
+</html>

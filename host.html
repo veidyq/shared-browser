@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Shared Browser — показываю</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --surface: #15181e;
+    --surface-2: #1d222b;
+    --border: #262b35;
+    --text: #e9ebef;
+    --muted: #8b93a3;
+    --accent: #3b82f6;
+    --accent-hover: #2f6fe0;
+    --danger: #ef4444;
+    --ok: #22c55e;
+    --warn: #eab308;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font: 13px/1.4 "Segoe UI", system-ui, Arial, sans-serif;
+  }
+  webview.tab-view {
+    position: fixed; left: 0; top: 0;
+    width: 1920px; height: 1080px;
+    border: 0; background: #fff; z-index: 0;
+  }
+  webview.tab-view.hidden { display: none; }
+  #ink, #cursors {
+    position: fixed; left: 0; top: 0;
+    width: 1920px; height: 1080px;
+    pointer-events: none;
+  }
+  #ink { z-index: 2; }
+  #cursors { z-index: 3; }
+  #app {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 5;
+    display: flex; flex-direction: column;
+    background: rgba(15, 17, 21, 0.92);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    transition: transform .18s ease, opacity .18s ease;
+  }
+  body.ui-hidden #app { transform: translateY(-102%); opacity: 0; pointer-events: none; }
+
+  #tabs {
+    display: flex; align-items: center; gap: 2px;
+    padding: 4px 8px 0; background: #0b0d11; border-bottom: 1px solid var(--border);
+    overflow-x: auto; scrollbar-width: none;
+  }
+  #tabs::-webkit-scrollbar { display: none; }
+  #tabs-list { display: flex; align-items: center; gap: 2px; flex: none; }
+  .tab {
+    display: flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 8px 0 10px;
+    max-width: 210px; flex: none;
+    background: transparent; color: var(--muted);
+    border: 1px solid transparent; border-bottom: 0;
+    border-radius: 8px 8px 0 0; cursor: default;
+    font-size: 12px;
+  }
+  .tab:hover { background: var(--surface); color: var(--text); }
+  .tab.active { background: var(--surface); color: var(--text); border-color: var(--border); }
+  .tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tab-close {
+    width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px;
+    background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1;
+  }
+  .tab-close:hover { background: var(--surface-2); color: var(--text); }
+  #tab-add {
+    width: 28px; height: 28px; flex: none; margin-left: 2px;
+    background: transparent; color: var(--muted);
+    border: 1px solid transparent; border-radius: 7px; cursor: pointer;
+    font-size: 18px; line-height: 1;
+  }
+  #tab-add:hover { background: var(--surface); color: var(--text); }
+
+  #bar {
+    display: flex; align-items: center; gap: 6px;
+    padding: 8px 10px; background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  .icon-btn {
+    height: 34px; min-width: 34px; padding: 0 9px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; color: var(--text);
+    border: 1px solid transparent; border-radius: 8px;
+    cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--surface-2); }
+  .icon-btn:disabled { opacity: .35; cursor: default; background: transparent; }
+  .icon-btn.active { background: var(--surface-2); color: var(--accent); }
+  .icon-btn svg { width: 17px; height: 17px; display: block; }
+
+  #addr {
+    flex: 1; min-width: 0; height: 34px;
+    background: #0c0e12; color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 0 12px; font-size: 13px; outline: none;
+  }
+  #addr:focus { border-color: var(--accent); }
+
+  #share-btn {
+    height: 34px; padding: 0 14px; flex: none;
+    background: var(--accent); color: #fff;
+    border: 0; border-radius: 8px; cursor: pointer;
+    font-weight: 600; font-size: 13px;
+  }
+  #share-btn:hover { background: var(--accent-hover); }
+  #share-btn:disabled { opacity: .45; cursor: default; }
+  #share-btn.stop { background: var(--danger); }
+
+  #kick-btn { color: var(--danger); display: none; }
+  #kick-btn.visible { display: inline-flex; }
+
+  #room-row {
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border);
+  }
+  #invite-label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  #invite {
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 20px; font-weight: 600; letter-spacing: 0.08em;
+    color: var(--text); white-space: nowrap;
+  }
+  #copy-btn {
+    height: 30px; padding: 0 12px;
+    background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    cursor: pointer; font-size: 12px; font-weight: 600;
+  }
+  #copy-btn:hover { background: #262c37; }
+  #settings-btn { margin-left: auto; }
+
+  .switch {
+    display: flex; align-items: center; gap: 7px;
+    color: var(--muted); font-size: 12px; cursor: pointer; user-select: none;
+  }
+  .switch input { display: none; }
+  .switch .track {
+    width: 34px; height: 20px; border-radius: 10px;
+    background: #2a303b; position: relative; transition: background .15s ease; flex: none;
+  }
+  .switch .track::after {
+    content: ""; position: absolute; left: 2px; top: 2px;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #9aa3b2; transition: transform .15s ease, background .15s ease;
+  }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track::after { transform: translateX(14px); background: #fff; }
+
+  #guests-row {
+    display: none; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 6px 12px; background: #12151a; border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  #guests-row.visible { display: flex; }
+  #guests-label { color: var(--muted); margin-right: 2px; }
+  .guest-chip {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 4px 6px 4px 10px; border-radius: 8px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .guest-chip .g-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .guest-chip .g-color { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .guest-chip label { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+  .guest-chip input[type="checkbox"] { accent-color: var(--accent); }
+  .guest-chip .g-kick {
+    width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+    background: transparent; color: var(--danger); cursor: pointer; font-size: 15px; line-height: 1;
+  }
+  .guest-chip .g-kick:hover { background: rgba(239, 68, 68, 0.14); }
+
+  #status {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-bottom: 1px solid var(--border);
+    color: var(--muted); font-size: 12px;
+  }
+  #dot { width: 7px; height: 7px; border-radius: 50%; background: #4b5563; flex: none; }
+  #dot.on { background: var(--ok); }
+  #dot.wait { background: var(--warn); }
+  #dot.err { background: var(--danger); }
+
+  #stats {
+    position: fixed; right: 12px; top: 132px; z-index: 4;
+    max-width: 330px; padding: 8px 10px;
+    background: rgba(12, 14, 18, 0.86); border: 1px solid var(--border);
+    border-radius: 8px; color: #cfd5df; font-size: 11px; line-height: 1.55;
+    font-variant-numeric: tabular-nums; white-space: pre-line;
+    pointer-events: none;
+  }
+  body.ui-hidden #stats { top: 12px; }
+  body.no-stats #stats { display: none; }
+
+  #warn {
+    position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+    z-index: 25; display: none; align-items: center; gap: 12px;
+    max-width: min(760px, 92vw); padding: 10px 12px;
+    background: #1b1a14; border: 1px solid #5b4b16; border-radius: 10px;
+    color: var(--text); font-size: 13px;
+  }
+  #warn.visible { display: flex; }
+  #warn-text { flex: 1; min-width: 0; }
+  #warn button {
+    height: 30px; padding: 0 12px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600;
+    background: var(--accent); color: #fff; border: 0; white-space: nowrap;
+  }
+  #warn button:hover { background: var(--accent-hover); }
+  #warn button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--border); }
+  #warn button.ghost:hover { color: var(--text); }
+
+  #toast {
+    position: fixed; right: 14px; bottom: 18px; z-index: 24;
+    display: none; max-width: 380px; padding: 9px 12px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
+    color: var(--text); font-size: 12px;
+  }
+  #toast.visible { display: block; }
+
+  #modal, #settings-modal {
+    position: fixed; inset: 0; z-index: 20;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(5, 6, 9, 0.7);
+  }
+  #modal.hidden, #settings-modal.hidden { display: none; }
+  .modal-card {
+    width: min(760px, 90vw); max-height: 84vh;
+    display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; overflow: hidden;
+  }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px; border-bottom: 1px solid var(--border);
+    font-size: 14px; font-weight: 600;
+  }
+  .modal-head button {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: transparent; color: var(--muted); border: 0;
+    cursor: pointer; font-size: 18px; line-height: 1;
+  }
+  .modal-head button:hover { background: var(--surface-2); color: var(--text); }
+  #sources {
+    padding: 14px 16px; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+  }
+  .source-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px; text-align: left;
+    background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px; cursor: pointer;
+    font: inherit;
+  }
+  .source-item:hover { border-color: var(--accent); }
+  .source-item img {
+    width: 108px; height: 61px; object-fit: cover;
+    border-radius: 6px; background: #000; flex: none;
+  }
+  .source-item span { font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+  .modal-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 16px; border-top: 1px solid var(--border);
+    color: var(--muted); font-size: 12px;
+  }
+  .small-btn {
+    height: 30px; padding: 0 12px; flex: none;
+    background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px;
+    cursor: pointer; font-size: 12px; font-weight: 600;
+  }
+  .small-btn:hover { background: #262c37; }
+
+  #settings-body { padding: 14px 16px; overflow-y: auto; }
+  .set-section { padding: 12px 0; border-top: 1px solid var(--border); }
+  .set-section:first-child { border-top: 0; padding-top: 0; }
+  .set-title { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+  .set-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; }
+  .set-row label { color: var(--text); font-size: 13px; }
+  .set-row .set-hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .set-row select {
+    height: 32px; min-width: 170px; padding: 0 8px;
+    background: #0c0e12; color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; font: inherit; outline: none;
+  }
+  .set-row select:focus { border-color: var(--accent); }
+  #ext-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .ext-item {
+    display: flex; align-items: center; gap: 8px; padding: 7px 9px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font-size: 12px;
+  }
+  .ext-item .ext-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ext-item .ext-err { color: #f87171; font-size: 11px; }
+  .ext-item button { border: 0; background: transparent; color: var(--danger); cursor: pointer; font-size: 12px; }
+  .empty-note { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<webview id="view" class="tab-view" src="https://yandex.ru" allowpopups></webview>
+<canvas id="ink" width="1920" height="1080"></canvas>
+<canvas id="cursors" width="1920" height="1080"></canvas>
+
+<div id="app">
+  <div id="tabs">
+    <div id="tabs-list"></div>
+    <button id="tab-add" title="Новая вкладка">+</button>
+  </div>
+  <div id="bar">
+    <button class="icon-btn" id="back" title="Назад">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+    <button class="icon-btn" id="fwd" title="Вперёд">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+    <button class="icon-btn" id="reload" title="Обновить">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+    </button>
+    <input id="addr" spellcheck="false" placeholder="Адрес сайта или поиск" value="https://yandex.ru">
+    <button class="icon-btn" id="source-btn" title="Показать окно обычного браузера (для DRM-сайтов)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/></svg>
+    </button>
+    <button id="share-btn" disabled>Начать показ</button>
+    <button class="icon-btn" id="kick-btn" title="Отключить всех гостей">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="3.5"/><path d="M3.5 20c.7-3.3 3.3-5 6.5-5 1 0 1.9.15 2.7.45"/><path d="M16 15l5 5M21 15l-5 5"/></svg>
+    </button>
+  </div>
+
+  <div id="room-row">
+    <span id="invite-label">Код</span>
+    <span id="invite">----</span>
+    <button id="copy-btn">Копировать</button>
+    <label class="switch" title="Разрешить гостям управлять мышью и клавиатурой">
+      <input type="checkbox" id="control-toggle" checked>
+      <span class="track"></span>
+      <span>Управление</span>
+    </label>
+    <button class="icon-btn" id="settings-btn" title="Настройки">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.6V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.6 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </button>
+  </div>
+
+  <div id="guests-row">
+    <div id="guest-list" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+  </div>
+
+  <div id="status">
+    <span id="dot"></span>
+    <span id="status-text">Загружаю страницу…</span>
+  </div>
+</div>
+
+<div id="stats"></div>
+<div id="warn">
+  <span id="warn-text"></span>
+  <button id="warn-action"></button>
+  <button id="warn-dismiss" class="ghost">Не сейчас</button>
+</div>
+<div id="toast"></div>
+
+<div id="modal" class="hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <span>Выбери окно для показа</span>
+      <button id="modal-close" title="Закрыть">×</button>
+    </div>
+    <div id="sources"></div>
+    <div class="modal-foot">
+      <span>Режим окна — только просмотр. Звук окна идёт системным: Windows не отдаёт звук отдельного окна.</span>
+      <button id="sources-refresh" class="small-btn">Обновить список</button>
+    </div>
+  </div>
+</div>
+
+<div id="settings-modal" class="hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <span>Настройки</span>
+      <button id="settings-close" title="Закрыть">×</button>
+    </div>
+    <div id="settings-body">
+      <div class="set-section">
+        <div class="set-title">Видео</div>
+        <div class="set-row">
+          <div><label for="set-codec">Кодек</label><div class="set-hint">Авто предпочитает HEVC, если гость его поддерживает</div></div>
+          <select id="set-codec">
+            <option value="auto">Авто (HEVC/H264)</option>
+            <option value="h265">HEVC (H265)</option>
+            <option value="h264">H264</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div><label for="set-overlay">Статистика поверх видео</label><div class="set-hint">FPS, битрейт, задержка и потери</div></div>
+          <label class="switch"><input type="checkbox" id="set-overlay" checked><span class="track"></span></label>
+        </div>
+      </div>
+      <div class="set-section">
+        <div class="set-title">Канал и качество</div>
+        <div class="set-row">
+          <div><label for="set-bitrate">Потолок битрейта</label><div class="set-hint">Без потолка поток сам подстраивается под канал</div></div>
+          <select id="set-bitrate">
+            <option value="0">Без ограничения</option>
+            <option value="100000000">100 Мбит/с</option>
+            <option value="50000000">50 Мбит/с</option>
+            <option value="25000000">25 Мбит/с</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div><label for="set-warn">Предупреждать о нехватке канала</label><div class="set-hint">Спрашивать, снизить ли качество, вместо молчаливой деградации</div></div>
+          <label class="switch"><input type="checkbox" id="set-warn" checked><span class="track"></span></label>
+        </div>
+      </div>
+      <div class="set-section">
+        <div class="set-title">Расширения Chrome</div>
+        <div class="empty-note">Распакованные расширения из папки. Магазин Chrome внутри Electron не поддерживается.</div>
+        <div id="ext-list"></div>
+        <div style="margin-top:8px"><button class="small-btn" id="ext-add">Добавить папку расширения</button></div>
+      </div>
+      <div class="set-section">
+        <div class="set-title">Обновления</div>
+        <div class="set-row">
+          <div><label>Версия <span id="update-version">1.0.0</span></label><div class="set-hint" id="update-status">Проверка ещё не выполнялась</div></div>
+          <button class="small-btn" id="update-check">Проверить</button>
+        </div>
+        <div style="margin-top:8px"><button class="small-btn" id="update-install" style="display:none">Скачать и установить</button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="mqtt-lite.js"></script>
+<script src="host.js"></script>
+</body>
+</html>
